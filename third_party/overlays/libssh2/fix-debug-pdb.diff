@@ -1,0 +1,16 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -76,7 +76,11 @@
+ list(APPEND libssh2_INCLUDE_DIRS ${CMAKE_CURRENT_BINARY_DIR})
+ 
+ if(MSVC)
+-  set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} /Zi /Od")
++  # vcpkg supplies /Z7 in CMAKE_C_FLAGS_DEBUG. Upstream appending /Zi here
++  # overrides it and moves CodeView into an external PDB, which vcpkg does
++  # not install for static libraries (vcpkg_copy_pdbs only handles DLLs).
++  # Keep the optimization flag but let /Z7 keep symbols inside each object.
++  set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} /Od")
+   set(CMAKE_SHARED_LINKER_FLAGS_DEBUG "${CMAKE_SHARED_LINKER_FLAGS_DEBUG} /DEBUG")
+ endif()
+ 

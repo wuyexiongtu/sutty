@@ -1,0 +1,156 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "win7-x64",
+      "displayName": "Win7 x64 (VS2019)",
+      "hidden": true,
+      "generator": "Visual Studio 16 2019",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release",
+        "SUTTY_WARNINGS_AS_ERRORS": "ON"
+      }
+    },
+    {
+      "name": "win7-x64-release",
+      "displayName": "Win7 x64 Release",
+      "inherits": "win7-x64",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release"
+      }
+    },
+    {
+      "name": "win7-x64-debug",
+      "displayName": "Win7 x64 Debug",
+      "inherits": "win7-x64",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug"
+      }
+    },
+    {
+      "name": "win7-x64-dist-release",
+      "displayName": "Win7 x64 Dist Release (no test hooks)",
+      "inherits": "win7-x64-release",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "ci-win7-x64",
+      "displayName": "Win7 x64 CI (VS2022)",
+      "hidden": true,
+      "inherits": "win7-x64",
+      "generator": "Visual Studio 17 2022"
+    },
+    {
+      "name": "ci-win7-x64-release",
+      "displayName": "Win7 x64 CI Release",
+      "inherits": "ci-win7-x64",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release"
+      }
+    },
+    {
+      "name": "ci-win7-x64-debug",
+      "displayName": "Win7 x64 CI Debug",
+      "inherits": "ci-win7-x64",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "win7-x64-release",
+      "displayName": "Build Win7 x64 Release",
+      "configurePreset": "win7-x64-release",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "win7-x64-debug",
+      "displayName": "Build Win7 x64 Debug",
+      "configurePreset": "win7-x64-debug",
+      "configuration": "Debug",
+      "jobs": 4
+    },
+    {
+      "name": "win7-x64-dist-release",
+      "displayName": "Build Win7 x64 Dist Release",
+      "configurePreset": "win7-x64-dist-release",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "ci-win7-x64-release",
+      "displayName": "Build Win7 x64 CI Release",
+      "configurePreset": "ci-win7-x64-release",
+      "configuration": "Release",
+      "jobs": 4
+    },
+    {
+      "name": "ci-win7-x64-debug",
+      "displayName": "Build Win7 x64 CI Debug",
+      "configurePreset": "ci-win7-x64-debug",
+      "configuration": "Debug",
+      "jobs": 4
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "win7-x64-release",
+      "displayName": "Test Win7 x64 Release",
+      "configurePreset": "win7-x64-release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "win7-x64-debug",
+      "displayName": "Test Win7 x64 Debug",
+      "configurePreset": "win7-x64-debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "ci-win7-x64-release",
+      "displayName": "Test Win7 x64 CI Release",
+      "configurePreset": "ci-win7-x64-release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "ci-win7-x64-debug",
+      "displayName": "Test Win7 x64 CI Debug",
+      "configurePreset": "ci-win7-x64-debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    }
+  ]
+}

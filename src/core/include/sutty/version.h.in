@@ -1,0 +1,12 @@
+#pragma once
+
+#define SUTTY_VERSION_STRING "@PROJECT_VERSION@"
+
+namespace sutty {
+
+inline constexpr const char* kProductName = "sutty";
+inline constexpr const char* kVersion = SUTTY_VERSION_STRING;
+
+const char* version_string() noexcept;
+
+}  // namespace sutty

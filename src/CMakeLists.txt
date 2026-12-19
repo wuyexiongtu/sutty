@@ -1,0 +1,7 @@
+add_subdirectory(core)
+add_subdirectory(platform/win32)
+add_subdirectory(render)
+add_subdirectory(ssh)
+add_subdirectory(vterm)
+add_subdirectory(session)
+add_subdirectory(app)

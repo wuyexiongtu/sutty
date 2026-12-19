@@ -1,0 +1,27 @@
+# Global text policy: store LF in the repository and let Git detect binaries.
+* text=auto
+
+# Scripts use the line endings their runtime expects.
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary payloads: never normalize or diff as text.
+*.png binary
+*.ico binary
+*.zip binary
+*.tar.gz binary
+*.dll binary
+*.exe binary
+*.lib binary
+*.pdb binary
+*.bin binary
+*.res binary
+
+# Preserve the exact bytes of vendored overlay files that vcpkg applies.
+third_party/overlays/**/*.patch -text
+third_party/overlays/**/*.patch whitespace=-trailing-space,-space-before-tab
+third_party/overlays/**/*.diff -text
+third_party/overlays/openssl/unix/configure -text
+third_party/vendor/** -text

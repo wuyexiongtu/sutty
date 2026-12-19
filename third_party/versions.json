@@ -1,0 +1,35 @@
+{
+  "triplet": "x64-windows-static",
+  "runtime": [
+    {
+      "name": "libssh2",
+      "version": "1.11.1#3",
+      "file": "lib/libssh2.lib",
+      "sha256": "18DFC259FAC16C9A5BF353C58F1DEAD5D7359F1FE38BDF6D32C8D6523796030A"
+    },
+    {
+      "name": "openssl-ssl",
+      "version": "3.6.5#2",
+      "file": "lib/libssl.lib",
+      "sha256": "154BB7E0AB32DC34FC4407FC3E39851FFBF63CD694CA451D2266A7E71D104EFD"
+    },
+    {
+      "name": "openssl-crypto",
+      "version": "3.6.5#2",
+      "file": "lib/libcrypto.lib",
+      "sha256": "EBBA4F49688080A6C7A2CAF1A101CEA4D210EBCC57368C3E8530D7BB90A326F2"
+    },
+    {
+      "name": "zlib",
+      "version": "1.4",
+      "file": "lib/libzs.lib",
+      "sha256": "CE44E47B56CE1B693E300B12D14A626B023AD437BDF0DEADCF8FD3DE0B1CFE29"
+    }
+  ],
+  "source": {
+    "name": "libvterm",
+    "version": "0.3.3",
+    "file": "vendor/libvterm-0.3.3.tar.gz",
+    "sha256": "09156F43DD2128BD347CBEEBE50D9A571D32C64E0CF18D211197946AFF7226E0"
+  }
+}

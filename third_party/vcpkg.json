@@ -1,0 +1,15 @@
+{
+  "name": "sutty-dependencies",
+  "version-string": "0.1.0",
+  "dependencies": [
+    {
+      "name": "libssh2",
+      "features": [
+        "openssl",
+        "zlib"
+      ]
+    },
+    "openssl",
+    "zlib"
+  ]
+}

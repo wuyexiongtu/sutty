@@ -1,0 +1,156 @@
+#include "app_text.h"
+
+#include "sutty/version.h"
+
+#include <windows.h>
+
+#include <cstring>
+#include <cwchar>
+
+namespace sutty {
+namespace {
+
+std::wstring WidenAscii(const char* text) {
+    std::wstring wide;
+    if (text == nullptr) {
+        return wide;
+    }
+    wide.reserve(std::strlen(text));
+    for (const char* cursor = text; *cursor != '\0'; ++cursor) {
+        wide.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*cursor)));
+    }
+    return wide;
+}
+
+std::wstring ArchitectureLabel() {
+    return sizeof(void*) == 8 ? L"x64" : L"x86";
+}
+
+std::wstring OsProductName(unsigned major, unsigned minor) {
+    if (major == 6 && minor == 1) {
+        return L"Windows 7";
+    }
+    if (major == 6 && minor == 2) {
+        return L"Windows 8";
+    }
+    if (major == 6 && minor == 3) {
+        return L"Windows 8.1";
+    }
+    if (major == 10) {
+        return L"Windows 10/11";
+    }
+    return L"Windows";
+}
+
+}  // namespace
+
+OsVersionInfo QueryOsVersion() {
+    OsVersionInfo info;
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+
+    OSVERSIONINFOW block{};
+    block.dwOSVersionInfoSize = sizeof(block);
+
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    RtlGetVersionFn rtl_get_version = nullptr;
+    if (ntdll != nullptr) {
+        rtl_get_version = reinterpret_cast<RtlGetVersionFn>(
+            GetProcAddress(ntdll, "RtlGetVersion"));
+    }
+
+    if (rtl_get_version != nullptr &&
+        rtl_get_version(&block) == 0) {
+        info.known = true;
+    }
+    // RtlGetVersion exists on every supported Windows (XP and later). If the
+    // lookup ever fails the summary degrades to "版本未知" instead of trusting
+    // GetVersionEx, which lies under the compatibility manifest.
+
+    info.major = block.dwMajorVersion;
+    info.minor = block.dwMinorVersion;
+    info.build = block.dwBuildNumber;
+    info.service_pack1 =
+        std::wcsstr(block.szCSDVersion, L"Service Pack 1") != nullptr;
+    return info;
+}
+
+std::wstring BuildAboutBody() {
+    std::wstring text = kAboutProductLine;
+    text += L"\r\n版本 ";
+    text += WidenAscii(kVersion);
+    text += L" (";
+    text += ArchitectureLabel();
+    text += L")\r\n\r\n";
+    text += kAboutWin7Notice;
+    text += L"\r\n\r\n";
+    text += kAboutUnsignedNotice;
+    text += L"\r\n\r\n";
+    text += kAboutNoStateNotice;
+    return text;
+}
+
+std::wstring BuildAboutSummaryText(const OsVersionInfo& os, int dpi) {
+    std::wstring text = L"sutty ";
+    text += WidenAscii(kVersion);
+    text += L" (";
+    text += ArchitectureLabel();
+    text += L")\r\nOS: ";
+    if (!os.known) {
+        text += L"Windows (版本未知)";
+    } else {
+        text += OsProductName(os.major, os.minor);
+        if (os.service_pack1) {
+            text += L" Service Pack 1";
+        }
+        text += L" (";
+        text += std::to_wstring(os.major);
+        text += L".";
+        text += std::to_wstring(os.minor);
+        text += L".";
+        text += std::to_wstring(os.build);
+        text += L")";
+    }
+    text += L"\r\nDPI: ";
+    text += std::to_wstring(dpi);
+    text += L"\r\n签名: 未签名";
+    return text;
+}
+
+std::wstring BuildHelpBody() {
+    return L"会话\r\n"
+           L"  新建会话 Ctrl+Shift+N；重新连接 / 断开连接在“会话”菜单。\r\n"
+           L"  向右分屏 Ctrl+Shift+D；向下分屏 Ctrl+Shift+E；关闭窗格 Ctrl+Shift+W。\r\n"
+           L"  分屏先弹出连接对话框，连接成功才创建窗格；每个标签最多 4 屏（2 列 × 2 行）。\r\n"
+           L"  最多 8 个标签、32 个存活会话（每个分屏窗格计一个会话），满额后对应入口禁用。\r\n"
+           L"  窗格内正常 exit/注销自动关闭对应窗格；最后一个可见标签关闭后程序退出，异常断线保留只读窗格。\r\n"
+           L"\r\n"
+           L"连接链（连接对话框）\r\n"
+           L"  目标固定为链尾；在“连接链”列表按本机 → 目标顺序添加代理/跳板，可上移、下移或删除节点。\r\n"
+           L"  最多 4 个 SSH 跳板、4 个代理、8 个链路节点；达到上限后对应添加按钮禁用并显示原因。\r\n"
+           L"  支持代理1→代理2→目标、跳板1→跳板2→目标、代理→跳板→代理→目标等任意线性组合；每个跳板有独立地址、认证与可选入口代理。\r\n"
+           L"  代理仅支持 HTTP CONNECT（challenge-first Basic）与 SOCKS5（无认证或用户名/密码）；不支持 SOCKS4、Telnet、Local/ProxyCommand。\r\n"
+           L"  每个跳板和目标分别确认主机密钥；任一节点失败即停止后续拨号，错误按 jump i/n、proxy j/m 或 target 标明位置。\r\n"
+           L"  取消、校验失败、关闭对话框或退出时清除全部链路与代理凭据；连接链不写入文件或注册表。\r\n"
+           L"\r\n"
+           L"编辑\r\n"
+           L"  复制 Ctrl+Shift+C；粘贴 Ctrl+Shift+V；查找 Ctrl+F 或“编辑”菜单。\r\n"
+           L"  鼠标拖选文本；Alt+左键拖动按矩形块选择，复制时每行取相同列区间。\r\n"
+           L"  命令行上左键单击可移动编辑光标（仅单行/自动折行，输入不替换选区）。\r\n"
+           L"  输入命令时自动弹出历史筛选框（区分大小写，连续空白按单个空格匹配）；空行按 ↑ 直接填入并上下切换整条历史（最新在前），编辑已召回命令时恢复筛选框；↑/↓、鼠标悬停或弹窗内滚轮选择，左键单击候选行或 Tab 填入但不回车，Enter 提交，Esc 只关闭弹窗；点击弹窗外部关闭并把该点击交给原目标。\r\n"
+           L"  历史来自当前会话输入和远端 bash/zsh/fish 历史文件；远端不可用或 shell 不支持时静默保留当前会话历史。\r\n"
+           L"  输入单条 cd 路径时，同一筛选框融合远端当前目录的目录候选（标题“命令建议”）：历史中出现过的目录优先，其次为其他目录，最后为其他匹配历史命令；组内目录按名称升序，目录项以完整 cd 命令形式显示（不含末尾 /）。\r\n"
+           L"  目录项 Tab 填入完整 cd 命令并追加 /（不自动回车），保留相对、./、../、绝对与 ~/ 路径风格，含空白或 shell 元字符时自动加单引号；相对路径首段以 - 开头时自动加 ./ 前缀。\r\n"
+           L"  pushd 仅列目录；ls、stat、cat、less、more、head、tail、vi、vim、nano 在单个简单路径参数下同时列出文件和目录；cp、mv、rm、ln、touch、chmod、chown、chgrp 支持多个简单路径参数（chmod/chown/chgrp 先输入模式/属主，再补路径），均以完整命令形式显示；左键单击候选行或 Tab 填入文件不加 /，目录追加 /。\r\n"
+           L"  路径预测仅支持简单路径参数；选项（cd -P、ls -l、cp -r 等）、引号/变量/通配符/管道/命令替换与其他命令不触发候选，退回历史筛选；不显示行内灰字后缀，不补全隐藏目录。\r\n"
+           L"\r\n"
+           L"视图\r\n"
+           L"  增大字号 Ctrl++；减小字号 Ctrl+-；重置字号 Ctrl+0。\r\n"
+           L"\r\n"
+           L"限制\r\n"
+           L"  Windows 7 已结束支持；此构建未签名。\r\n"
+           L"  sutty 不写配置、注册表或 known_hosts，退出即清空。\r\n"
+           L"  主机密钥首次连接需人工确认。\r\n"
+           L"  F1 随时打开本帮助。";
+}
+
+}  // namespace sutty
