@@ -119,8 +119,7 @@ int main() {
                  L"Ctrl+Shift+W") &&
         MenuText(menu, sutty::CommandId::kHelpAbout).find(L'\t') ==
             std::wstring::npos &&
-        MenuText(menu, sutty::CommandId::kEditFind).find(L'\t') ==
-            std::wstring::npos;
+        Contains(MenuText(menu, sutty::CommandId::kEditFind), L"Ctrl+F");
 
     const std::vector<ACCEL> accelerators =
         ReadAccelerators(window.accelerator_for_testing());

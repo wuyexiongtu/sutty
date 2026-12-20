@@ -170,6 +170,26 @@ public:
     std::wstring cd_directory_key;
     std::vector<app::CdPathEntry> cd_path_entries;
 
+    // Per-pane tmux compatibility switch and latest probe state.
+    // The switch is in-memory only and survives reconnect; probe state never
+    // survives focus/tab changes, reconnect, alt-screen exits or stops.
+    bool tmux_compat_enabled = false;
+    std::uint64_t tmux_probe_request_id = 0;
+    ULONGLONG tmux_probe_request_ms = 0;
+    bool tmux_probe_has_result = false;
+    session::TmuxStateResult tmux_probe_result;
+    ULONGLONG tmux_probe_received_ms = 0;
+    // Last evaluated gate/freshness used to detect expiry and fail-closed
+    // transitions without rescanning the terminal.
+    bool tmux_assist_allowed = false;
+    bool tmux_probe_fresh_observed = false;
+    // One-shot read-only auto-detection when entering the alternate screen
+    // with the explicit tmux switch off. A detected tmux only produces a
+    // status-bar hint; the user still enables compatibility mode manually.
+    bool tmux_auto_detect_attempted = false;
+    bool tmux_auto_detect_pending = false;
+    bool tmux_auto_detect_hint = false;
+
     // will use this for the tab label; kept here now so the tab model
     // has a single owner rather than a parallel title map.
     std::wstring title;

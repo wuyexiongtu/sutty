@@ -27,6 +27,7 @@
 #include "search_highlight.h"
 #include "selection_text.h"
 #include "session_tab.h"
+#include "tmux_compat.h"
 #include "sutty/diagnostics.h"
 #include "sutty/version.h"
 #include "word_classifier.h"
@@ -198,6 +199,89 @@ constexpr UINT_PTR kHostKeyPromptRetryTimerId = 8;
 constexpr unsigned kHostKeyPromptRetryMs = 50;
 constexpr UINT_PTR kSelectionAutoScrollTimerId = 9;
 constexpr unsigned kSelectionAutoScrollMs = 50;
+// Focused-pane read-only tmux probe poll timer.
+constexpr UINT_PTR kTmuxProbeTimerId = 10;
+// One-shot post-submit tmux probe after Enter reaches a shell pane.
+constexpr UINT_PTR kTmuxSubmitProbeTimerId = 11;
+
+enum class TmuxCompatHint {
+    kDisabled,
+    kStandby,
+    kProbing,
+    kReady,
+    kUnavailable,
+};
+
+bool TmuxProbeFreshAt(const SessionTab& pane, ULONGLONG now) noexcept {
+    return pane.tmux_probe_has_result && now >= pane.tmux_probe_received_ms &&
+           now - pane.tmux_probe_received_ms <=
+               session::kTmuxProbeFreshMs;
+}
+
+app::TmuxCompatGateInput TmuxGateInputForPane(
+    const SessionTab& pane, ULONGLONG now) noexcept {
+    app::TmuxCompatGateInput input;
+    input.alt_screen = pane.alt_screen;
+    input.tmux_compat_enabled = pane.tmux_compat_enabled;
+    input.probe_fresh = TmuxProbeFreshAt(pane, now);
+    if (pane.tmux_probe_has_result) {
+        input.probe_ok = pane.tmux_probe_result.ok;
+        input.client_count = pane.tmux_probe_result.client_count;
+        input.pane_current_command =
+            pane.tmux_probe_result.pane_current_command;
+        input.pane_in_mode = pane.tmux_probe_result.pane_in_mode;
+        input.pane_dead = pane.tmux_probe_result.pane_dead;
+    }
+    return input;
+}
+
+// Effective working directory for the status bar and path
+// prediction. A fresh successful tmux probe wins over OSC 7; otherwise the
+// shell-reported OSC 7 value is kept as the fallback.
+std::string EffectiveCwdForPane(const SessionTab& pane,
+                                const std::string& osc7_cwd,
+                                ULONGLONG now) noexcept {
+    try {
+        if (pane.tmux_compat_enabled && TmuxProbeFreshAt(pane, now) &&
+            pane.tmux_probe_result.ok &&
+            !pane.tmux_probe_result.pane_current_path.empty()) {
+            return pane.tmux_probe_result.pane_current_path;
+        }
+        return osc7_cwd;
+    } catch (...) {
+        return {};
+    }
+}
+
+TmuxCompatHint EvaluateTmuxCompatHint(const SessionTab& pane,
+                                     ULONGLONG now) noexcept {
+    if (!pane.tmux_compat_enabled) {
+        return TmuxCompatHint::kDisabled;
+    }
+    if (!pane.alt_screen) {
+        return TmuxCompatHint::kStandby;
+    }
+    if (TmuxProbeFreshAt(pane, now)) {
+        return app::AllowShellAssist(TmuxGateInputForPane(pane, now))
+                   ? TmuxCompatHint::kReady
+                   : TmuxCompatHint::kUnavailable;
+    }
+    const bool request_pending = pane.tmux_probe_request_id != 0;
+    const bool request_fresh =
+        request_pending && pane.tmux_probe_request_ms != 0 &&
+        now >= pane.tmux_probe_request_ms &&
+        now - pane.tmux_probe_request_ms <= session::kTmuxProbeFreshMs;
+    if (pane.tmux_probe_has_result) {
+        // An expired result fails closed; only an in-flight refresh reports
+        // probing again.
+        return request_fresh ? TmuxCompatHint::kProbing
+                             : TmuxCompatHint::kUnavailable;
+    }
+    if (request_pending && !request_fresh) {
+        return TmuxCompatHint::kUnavailable;
+    }
+    return TmuxCompatHint::kProbing;
+}
 
 // modal loops keep pumping thread messages; the depth counter lets
 // nested prompt requests defer instead of breaking the outer modal contract.
@@ -1064,8 +1148,11 @@ void FillD2DRectColor(
     renderer.FillRect(ToD2DRect(rect), ToD2DColor(color, opacity));
 }
 
-std::wstring CommandMenuText(const CommandSpec& command) {
-    std::wstring text = command.label != nullptr ? command.label : L"";
+std::wstring CommandMenuText(const CommandSpec& command,
+                             const wchar_t* label_override = nullptr) {
+    const wchar_t* label =
+        label_override != nullptr ? label_override : command.label;
+    std::wstring text = label != nullptr ? label : L"";
     if (command.shortcut.label != nullptr) {
         text.push_back(L'\t');
         text.append(command.shortcut.label);
@@ -1329,7 +1416,12 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
 
     // The click is a new user intent. Cancel any old-tab drag/composition
     // before swapping the active pointer so no capture or IME preview follows
-    // the old session.
+    // the old session. Probe state is focus/tab scoped; the new
+    // focused pane starts with a clean slot and probes again only if eligible.
+    if (SessionTab* old_focused = FocusedSessionPane()) {
+        ClearTmuxProbeStateForPane(old_focused);
+    }
+    StopTmuxProbeTimer(hwnd_);
     CancelHistoryPopup();
     if (search_visible_) {
         CloseSearch(hwnd_, false);
@@ -1388,6 +1480,7 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
         // A switch must not unwind the window procedure if a worker queue
         // rejects the resize. The status bar still reflects the target state.
     }
+    RefreshTmuxProbeScheduling(hwnd_, true);
     UpdateMenuState(menu_);
     InvalidateStatusBar();
     // keep the active tab in the scrolled viewport. This covers
@@ -2284,7 +2377,13 @@ void AppWindow::ShowTabContextMenu(HWND hwnd, std::uint32_t id, int x,
                    command,
                    label) != FALSE;
     };
-    if (!append(kTabContextNew, L"新建标签", can_new)) {
+    const CommandSpec* new_tab_command =
+        FindCommandSpec(CommandId::kFileNewSession);
+    const std::wstring new_tab_text =
+        new_tab_command != nullptr
+            ? CommandMenuText(*new_tab_command, L"新建标签")
+            : std::wstring(L"新建标签");
+    if (!append(kTabContextNew, new_tab_text.c_str(), can_new)) {
         DestroyMenu(menu);
         return;
     }
@@ -2343,12 +2442,14 @@ void AppWindow::RemoveSessionTab(HWND hwnd, SessionTab* tab) noexcept {
     if (tab == nullptr) {
         return;
     }
+    ClearTmuxProbeStateForPane(tab);
     if (active_tab_ == tab) {
         SessionTab* replacement = ReplacementForClosingTab(tab);
         if (replacement != nullptr) {
             SetActiveSessionTab(replacement);
         } else {
             active_tab_ = nullptr;
+            StopTmuxProbeTimer(hwnd);
         }
     }
     // 12: the stop/retry timers are window-owned; dropping this tab
@@ -3110,6 +3211,14 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             StepSelectionAutoScroll();
             return 0;
         }
+        if (wparam == kTmuxProbeTimerId) {
+            PollTmuxProbe(hwnd);
+            return 0;
+        }
+        if (wparam == kTmuxSubmitProbeTimerId) {
+            OnTmuxSubmitProbeTimerFired();
+            return 0;
+        }
         if (wparam == kSearchDebounceTimerId) {
             search_debounce_active_ = false;
             KillTimer(hwnd, kSearchDebounceTimerId);
@@ -3327,6 +3436,17 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
                     (void)SelectWordAt(click_cell);
                 }
             }
+        } else if (HandleSelectionMouseDown(x, y)) {
+            // A rapid second click in the tmux alternate screen is
+            // a fresh cursor-positioning press, not a local word selection.
+            // Mirror the single-click pending state for the following release.
+            if (SessionTab* focused = FocusedSessionPane()) {
+                command_click_pending_ = true;
+                command_click_pane_id_ = focused->id;
+                command_click_x_ = x;
+                command_click_y_ = y;
+            }
+            return 0;
         } else {
             left_click_sequence_.Reset();
         }
@@ -3961,7 +4081,12 @@ std::uint32_t AppWindow::ActiveFocusedPaneId() const noexcept {
 void AppWindow::CancelFocusScopedOperations() noexcept {
     // Focus transfer ends operations scoped to the previous focused pane.
     // Cancel them before changing the target so the old pane still owns its
-    // invalidation anchor and drag/capture state.
+    // invalidation anchor and drag/capture state. Probe state is also
+    // focus-scoped and must fail closed immediately.
+    if (SessionTab* old_focused = FocusedSessionPane()) {
+        ClearTmuxProbeStateForPane(old_focused);
+    }
+    StopTmuxProbeTimer(hwnd_);
     CancelHistoryPopup();
     CancelImeComposition();
     CancelSelectionDrag();
@@ -3978,6 +4103,7 @@ void AppWindow::ApplyFocusedPaneChangeSideEffects() noexcept {
     RefreshSelectionSpans();
     cursor_blink_on_ = true;
     UpdateCursorBlink();
+    RefreshTmuxProbeScheduling(hwnd_, true);
     UpdateMenuState(menu_);
     if (hwnd_ != nullptr) {
         InvalidateStatusBar();
@@ -4921,6 +5047,10 @@ void AppWindow::ResetSessionTabToBlank(SessionTab* tab) noexcept {
     if (tab == nullptr) {
         return;
     }
+    ClearTmuxProbeStateForPane(tab);
+    if (tab == FocusedSessionPane()) {
+        StopTmuxProbeTimer(hwnd_);
+    }
     InvalidateHistoryPathCacheForPane(tab);
     if (index == tabs_.size()) {
         // a background extra pane can also become blank after a
@@ -5554,6 +5684,7 @@ void AppWindow::RetireRemovedPane(HWND hwnd, SessionTab* pane) noexcept {
     pane->stop_pending = true;
     pane->close_after_stop = false;
     pane->close_timer_active = false;
+    ClearTmuxProbeStateForPane(pane);
     InvalidateHistoryPathCacheForPane(pane);
     pane->input_enabled = false;
     pane->input_failed = false;
@@ -5923,6 +6054,7 @@ void AppWindow::ClearRemoteHistoryForPane(SessionTab* pane) noexcept {
         return;
     }
     pane->remote_history_request_id = 0;
+    ClearTmuxProbeStateForPane(pane);
     pane->command_history.ClearRemoteEntries();
     pane->command_history.ResetCurrentLine();
     InvalidateHistoryPathCacheForPane(pane);
@@ -5977,6 +6109,432 @@ void AppWindow::HandleRemoteHistoryReadyForPane(SessionTab* pane) noexcept {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Per-pane tmux compatibility mode and read-only probe lifecycle.
+// ---------------------------------------------------------------------------
+
+ULONGLONG AppWindow::TmuxProbeNowMs() const noexcept {
+    return tmux_clock_forced_ ? tmux_clock_ms_ : GetTickCount64();
+}
+
+bool AppWindow::TmuxProbeEligibleForPane(
+    const SessionTab& pane) const noexcept {
+    if (!pane.tmux_compat_enabled || !pane.alt_screen ||
+        pane.worker == nullptr || pane.stop_pending || pane.closing ||
+        pane.pane_retired) {
+        return false;
+    }
+    try {
+        return pane.worker->status().state == session::SessionState::kRunning;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool AppWindow::TmuxAutoDetectEligibleForPane(
+    const SessionTab& pane) const noexcept {
+    if (pane.tmux_compat_enabled || !pane.alt_screen ||
+        pane.worker == nullptr || pane.stop_pending || pane.closing ||
+        pane.pane_retired) {
+        return false;
+    }
+    try {
+        return pane.worker->status().state == session::SessionState::kRunning;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool AppWindow::TmuxShellAssistAllowedForPane(
+    const SessionTab& pane) const noexcept {
+    return app::AllowShellAssist(
+        TmuxGateInputForPane(pane, TmuxProbeNowMs()));
+}
+
+void AppWindow::ClearTmuxProbeStateForPane(SessionTab* pane) noexcept {
+    if (pane == nullptr) {
+        return;
+    }
+    pane->tmux_probe_request_id = 0;
+    pane->tmux_probe_request_ms = 0;
+    pane->tmux_probe_has_result = false;
+    pane->tmux_probe_result = session::TmuxStateResult{};
+    pane->tmux_probe_received_ms = 0;
+    pane->tmux_assist_allowed = false;
+    pane->tmux_probe_fresh_observed = false;
+    pane->tmux_auto_detect_attempted = false;
+    pane->tmux_auto_detect_pending = false;
+    pane->tmux_auto_detect_hint = false;
+    if (pane == FocusedSessionPane()) {
+        StopTmuxSubmitProbeTimer();
+    }
+}
+
+void AppWindow::StopTmuxProbeTimer(HWND hwnd) noexcept {
+    if (hwnd != nullptr && tmux_probe_timer_active_) {
+        KillTimer(hwnd, kTmuxProbeTimerId);
+    }
+    tmux_probe_timer_active_ = false;
+}
+
+void AppWindow::StopTmuxSubmitProbeTimer() noexcept {
+    if (hwnd_ != nullptr && tmux_submit_probe_timer_active_) {
+        KillTimer(hwnd_, kTmuxSubmitProbeTimerId);
+    }
+    tmux_submit_probe_timer_active_ = false;
+}
+
+void AppWindow::ScheduleTmuxSubmitProbeForPane(SessionTab* pane) noexcept {
+    if (pane == nullptr || pane != FocusedSessionPane() || hwnd_ == nullptr ||
+        !TmuxProbeEligibleForPane(*pane)) {
+        return;
+    }
+    if (SetTimer(hwnd_, kTmuxSubmitProbeTimerId,
+                 session::kTmuxSubmitProbeDelayMs, nullptr) != 0) {
+        tmux_submit_probe_timer_active_ = true;
+    }
+}
+
+void AppWindow::OnTmuxSubmitProbeTimerFired() noexcept {
+    tmux_submit_probe_timer_active_ = false;
+    if (hwnd_ != nullptr) {
+        KillTimer(hwnd_, kTmuxSubmitProbeTimerId);
+    }
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr || !TmuxProbeEligibleForPane(*pane)) {
+        return;
+    }
+    // Force a fresh latest-wins sample so an in-flight periodic probe cannot
+    // swallow the post-submit observation; a superseded result id is dropped.
+    pane->tmux_probe_request_id = 0;
+    pane->tmux_probe_request_ms = 0;
+    RequestTmuxStateProbeForFocusedPane();
+}
+
+void AppWindow::InvalidateTmuxShellAssistForPane(SessionTab* pane) noexcept {
+    if (pane == nullptr) {
+        return;
+    }
+    if (pane == FocusedSessionPane()) {
+        CancelHistoryPopup();
+    }
+    pane->command_history.InvalidateCurrentLine();
+}
+
+void AppWindow::RequestTmuxStateProbeForFocusedPane() noexcept {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr || !TmuxProbeEligibleForPane(*pane) ||
+        pane->tmux_probe_request_id != 0) {
+        return;
+    }
+    std::uint64_t request_id = 0;
+    session::SessionError error;
+    bool posted = false;
+    try {
+        posted = pane->worker->PostTmuxStateRequest(&request_id, &error);
+    } catch (...) {
+        posted = false;
+    }
+    if (!posted || request_id == 0) {
+        return;
+    }
+    pane->tmux_probe_request_id = request_id;
+    pane->tmux_probe_request_ms = TmuxProbeNowMs();
+}
+
+void AppWindow::StartTmuxAutoDetectForFocusedPane() noexcept {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr ||
+        !TmuxAutoDetectEligibleForPane(*pane) ||
+        pane->tmux_auto_detect_attempted ||
+        pane->tmux_auto_detect_pending ||
+        pane->tmux_probe_request_id != 0) {
+        return;
+    }
+    // One read-only detection attempt per focused alternate-screen episode.
+    // Mark the attempt before posting so repeated scheduling calls cannot
+    // multiply probes; only a positive single-client result shows the hint.
+    pane->tmux_auto_detect_attempted = true;
+    std::uint64_t request_id = 0;
+    session::SessionError error;
+    bool posted = false;
+    try {
+        posted = pane->worker->PostTmuxStateRequest(&request_id, &error);
+    } catch (...) {
+        posted = false;
+    }
+    if (!posted || request_id == 0) {
+        return;
+    }
+    pane->tmux_auto_detect_pending = true;
+    pane->tmux_probe_request_id = request_id;
+    pane->tmux_probe_request_ms = TmuxProbeNowMs();
+}
+
+void AppWindow::RefreshTmuxProbeScheduling(HWND hwnd,
+                                           bool probe_now) noexcept {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane != nullptr && TmuxProbeEligibleForPane(*pane)) {
+        if (hwnd != nullptr && !tmux_probe_timer_active_) {
+            if (SetTimer(hwnd, kTmuxProbeTimerId,
+                         session::kTmuxProbeIntervalMs, nullptr) != 0) {
+                tmux_probe_timer_active_ = true;
+            }
+        }
+        if (probe_now) {
+            RequestTmuxStateProbeForFocusedPane();
+        }
+    } else {
+        StopTmuxProbeTimer(hwnd);
+        if (pane != nullptr && TmuxAutoDetectEligibleForPane(*pane)) {
+            StartTmuxAutoDetectForFocusedPane();
+        }
+    }
+}
+
+void AppWindow::PollTmuxProbe(HWND hwnd) noexcept {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr || !TmuxProbeEligibleForPane(*pane)) {
+        StopTmuxProbeTimer(hwnd);
+        return;
+    }
+    const ULONGLONG now = TmuxProbeNowMs();
+    const TmuxCompatHint before = EvaluateTmuxCompatHint(*pane, now);
+    bool freshness_changed = false;
+    if (pane->tmux_probe_fresh_observed &&
+        !TmuxProbeFreshAt(*pane, now)) {
+        // The last result aged out between ticks: fail closed immediately,
+        // cancel popup/recall, and invalidate the tracked line so an old
+        // prefix cannot be used for remote fill.
+        pane->tmux_probe_fresh_observed = false;
+        if (pane->tmux_assist_allowed) {
+            InvalidateTmuxShellAssistForPane(pane);
+        }
+        pane->tmux_assist_allowed = false;
+        freshness_changed = true;
+    }
+    if (pane->tmux_probe_request_id != 0 &&
+        pane->tmux_probe_request_ms != 0 &&
+        now >= pane->tmux_probe_request_ms &&
+        now - pane->tmux_probe_request_ms >
+            session::kTmuxProbeFreshMs) {
+        // The worker publishes within kTmuxProbeTimeoutMs; an older in-flight
+        // id means the notification/result was lost. Re-probe after the fresh
+        // window so the UI can recover without ever reusing an old result.
+        pane->tmux_probe_request_id = 0;
+        pane->tmux_probe_request_ms = 0;
+    }
+    if (pane->tmux_probe_request_id == 0) {
+        std::uint64_t request_id = 0;
+        session::SessionError error;
+        bool posted = false;
+        try {
+            posted = pane->worker->PostTmuxStateRequest(&request_id, &error);
+        } catch (...) {
+            posted = false;
+        }
+        if (posted && request_id != 0) {
+            pane->tmux_probe_request_id = request_id;
+            pane->tmux_probe_request_ms = now;
+        }
+    }
+    const TmuxCompatHint after = EvaluateTmuxCompatHint(*pane, now);
+    if (after != before || freshness_changed) {
+        InvalidateStatusBar();
+    }
+}
+
+void AppWindow::HandleTmuxStateReadyForPane(SessionTab* pane) noexcept {
+    if (pane == nullptr || pane->worker == nullptr) {
+        return;
+    }
+    session::TmuxStateResult result;
+    bool taken = false;
+    try {
+        taken = pane->worker->TakeTmuxStateResult(&result);
+    } catch (...) {
+        taken = false;
+    }
+    if (!taken) {
+        return;
+    }
+    const bool matches_pending =
+        pane->tmux_probe_request_id != 0 &&
+        result.request_id == pane->tmux_probe_request_id;
+    if (matches_pending) {
+        pane->tmux_probe_request_id = 0;
+        pane->tmux_probe_request_ms = 0;
+    }
+    if (!matches_pending || pane != FocusedSessionPane() ||
+        pane->closing || pane->pane_retired || pane->stop_pending) {
+        // Late or mismatched results are consumed and discarded.
+        return;
+    }
+    bool running = false;
+    try {
+        running = pane->worker->status().state ==
+                  session::SessionState::kRunning;
+    } catch (...) {
+        running = false;
+    }
+    if (!running) {
+        return;
+    }
+    if (!pane->tmux_compat_enabled) {
+        if (pane->tmux_auto_detect_pending) {
+            pane->tmux_auto_detect_pending = false;
+            pane->tmux_auto_detect_hint =
+                pane->alt_screen && result.ok && result.client_count == 1;
+            InvalidateStatusBar();
+        }
+        return;
+    }
+    const ULONGLONG now = TmuxProbeNowMs();
+    const bool had_result = pane->tmux_probe_has_result;
+    const bool old_fresh =
+        had_result && TmuxProbeFreshAt(*pane, now);
+    const bool old_allowed = pane->tmux_assist_allowed;
+    bool pane_id_changed = false;
+    bool path_changed = true;
+    bool probe_was_stale = false;
+    if (had_result) {
+        pane_id_changed =
+            !pane->tmux_probe_result.pane_id.empty() &&
+            pane->tmux_probe_result.pane_id != result.pane_id;
+        path_changed = pane->tmux_probe_result.pane_current_path !=
+                       result.pane_current_path;
+        probe_was_stale = !old_fresh;
+    }
+    pane->tmux_probe_has_result = true;
+    pane->tmux_probe_result = std::move(result);
+    pane->tmux_probe_received_ms = now;
+    pane->tmux_probe_fresh_observed = true;
+
+    const bool allowed = TmuxShellAssistAllowedForPane(*pane);
+    const bool unavailable = pane->alt_screen && !allowed;
+    if (unavailable || pane_id_changed || probe_was_stale) {
+        InvalidateTmuxShellAssistForPane(pane);
+    }
+    pane->tmux_assist_allowed = allowed;
+    if (path_changed || (allowed && !old_allowed)) {
+        SyncHistoryPopupForPane(pane);
+    }
+    InvalidateStatusBar();
+}
+
+bool AppWindow::CanToggleTmuxCompatForFocusedPane() const noexcept {
+    const SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr || pane->worker == nullptr ||
+        pane->stop_pending || pane->closing || pane->pane_retired) {
+        return false;
+    }
+    try {
+        return pane->worker->status().state ==
+               session::SessionState::kRunning;
+    } catch (...) {
+        return false;
+    }
+}
+
+void AppWindow::ToggleTmuxCompatForFocusedPane(HWND hwnd) noexcept {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr || !CanToggleTmuxCompatForFocusedPane()) {
+        return;
+    }
+    const bool enabling = !pane->tmux_compat_enabled;
+    pane->tmux_compat_enabled = enabling;
+    ClearTmuxProbeStateForPane(pane);
+    if (enabling) {
+        // Never ResetCurrentLine() here: the primary-screen tracker is already
+        // authoritative, while alternate-screen input typed behind the closed
+        // gate has marked the line unknown. A still-known empty line means no
+        // untracked input occurred since entering the alternate screen.
+        if (pane->alt_screen) {
+            CancelHistoryPopup();
+        }
+    } else if (pane->alt_screen) {
+        // Disabling in the alternate screen closes the gate immediately; the
+        // remote line is no longer tracked until an explicit fresh start.
+        InvalidateTmuxShellAssistForPane(pane);
+        // Respect an explicit opt-out for the rest of this alternate-screen
+        // episode: no immediate re-detection hint until leaving or reconnect.
+        pane->tmux_auto_detect_attempted = true;
+    }
+    RefreshTmuxProbeScheduling(hwnd, true);
+    UpdateMenuState(menu_);
+    if (hwnd != nullptr) {
+        InvalidateStatusBar();
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+}
+
+bool AppWindow::TmuxCompatCheckedForFocusedPane() const noexcept {
+    const SessionTab* pane = FocusedSessionPane();
+    return pane != nullptr && pane->tmux_compat_enabled;
+}
+
+void AppWindow::AppendTmuxCompatStatus(wchar_t* buffer,
+                                       std::size_t size) const noexcept {
+    if (buffer == nullptr || size == 0) {
+        return;
+    }
+    const SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr) {
+        pane = &Session();
+    }
+    if (pane->worker == nullptr ||
+        pane->stop_pending || pane->closing || pane->pane_retired) {
+        return;
+    }
+    try {
+        if (pane->worker->status().state != session::SessionState::kRunning) {
+            return;
+        }
+    } catch (...) {
+        return;
+    }
+    const std::size_t used = wcslen(buffer);
+    if (!pane->tmux_compat_enabled) {
+        if (!pane->tmux_auto_detect_hint || !pane->alt_screen) {
+            return;
+        }
+        if (used + 48 >= size) {
+            return;
+        }
+        swprintf_s(buffer + used,
+                   size - used,
+                   L"%ls检测到 tmux：可在“会话 > tmux 兼容模式”开启",
+                   used == 0 ? L"" : L"  ");
+        return;
+    }
+    const wchar_t* text = nullptr;
+    switch (EvaluateTmuxCompatHint(*pane, TmuxProbeNowMs())) {
+    case TmuxCompatHint::kStandby:
+        text = L"tmux 兼容: 待命";
+        break;
+    case TmuxCompatHint::kProbing:
+        text = L"tmux 兼容: 探测中";
+        break;
+    case TmuxCompatHint::kReady:
+        text = L"tmux 兼容: 已就绪";
+        break;
+    case TmuxCompatHint::kUnavailable:
+        text = L"tmux 兼容: 不可用";
+        break;
+    case TmuxCompatHint::kDisabled:
+    default:
+        return;
+    }
+    if (used + 48 >= size) {
+        return;
+    }
+    swprintf_s(buffer + used,
+               size - used,
+               L"%ls%ls",
+               used == 0 ? L"" : L"  ",
+               text);
+}
+
 void AppWindow::HandleSessionNotification(
     HWND hwnd,
     session::SessionNotification notification,
@@ -6014,6 +6572,9 @@ void AppWindow::HandleSessionNotification(
         } else if (notification ==
                    session::SessionNotification::kCdDirectoryReady) {
             HandleCdDirectoryReadyForPane(tab);
+        } else if (notification ==
+                   session::SessionNotification::kTmuxStateReady) {
+            HandleTmuxStateReadyForPane(tab);
         }
         return;
     }
@@ -6032,6 +6593,9 @@ void AppWindow::HandleSessionNotification(
     } else if (notification ==
                session::SessionNotification::kCdDirectoryReady) {
         HandleCdDirectoryReadyForPane(&Session());
+    } else if (notification ==
+               session::SessionNotification::kTmuxStateReady) {
+        HandleTmuxStateReadyForPane(&Session());
     }
 
     if (!Session().stop_pending) {
@@ -6128,6 +6692,14 @@ void AppWindow::HandleSessionNotification(
         UpdateCursorBlink();
         RequestRemoteHistoryForPane(tab);
     }
+    if (state_changed) {
+        if (status.state == session::SessionState::kRunning &&
+            !Session().stop_pending) {
+            RefreshTmuxProbeScheduling(hwnd, true);
+        } else {
+            RefreshTmuxProbeScheduling(hwnd, false);
+        }
+    }
     if (notification == session::SessionNotification::kStateChanged ||
         state_changed || Session().frame_apply_failed) {
         UpdateMenuState(menu_);
@@ -6151,6 +6723,9 @@ void AppWindow::HandleActiveExtraPaneNotification(
     }
     if (notification == session::SessionNotification::kCdDirectoryReady) {
         HandleCdDirectoryReadyForPane(pane);
+    }
+    if (notification == session::SessionNotification::kTmuxStateReady) {
+        HandleTmuxStateReadyForPane(pane);
     }
     if (!pane->stop_pending) {
         DrainSessionFrameForPane(pane);
@@ -6190,6 +6765,13 @@ void AppWindow::HandleActiveExtraPaneNotification(
         } else if (state != session::SessionState::kStarting &&
                    state != session::SessionState::kRunning) {
             CancelImeComposition();
+        }
+        if (state_changed) {
+            if (pane->last_state == session::SessionState::kRunning) {
+                RefreshTmuxProbeScheduling(hwnd, true);
+            } else {
+                RefreshTmuxProbeScheduling(hwnd, false);
+            }
         }
         if (state_changed || pane->frame_apply_failed ||
             notification == session::SessionNotification::kStateChanged) {
@@ -6252,6 +6834,7 @@ void AppWindow::PollSessionMailbox(HWND hwnd) noexcept {
         HandleRevealReady();
         HandleRemoteHistoryReadyForPane(&Session());
         HandleCdDirectoryReadyForPane(&Session());
+        HandleTmuxStateReadyForPane(&Session());
         // Reuse the normal active-tab path: drain the latest frame, retry
         // scroll, flush deferred input and refresh status/menu without waiting
         // for a second worker notification.
@@ -6294,6 +6877,7 @@ void AppWindow::PollSessionMailbox(HWND hwnd) noexcept {
         }
         HandleRemoteHistoryReadyForPane(extra);
         HandleCdDirectoryReadyForPane(extra);
+        HandleTmuxStateReadyForPane(extra);
         HandleSessionNotification(
             hwnd, session::SessionNotification::kFrameReady, extra->id);
     }
@@ -6690,7 +7274,8 @@ bool AppWindow::HistoryPopupActive() const noexcept {
     }
     const SessionTab* pane = FocusedSessionPane();
     if (pane == nullptr || pane->id != history_popup_pane_id_ ||
-        pane->alt_screen || !SessionInputAllowedForPane(*pane)) {
+        !TmuxShellAssistAllowedForPane(*pane) ||
+        !SessionInputAllowedForPane(*pane)) {
         return false;
     }
     return pane->command_history.current_line() == history_popup_query_;
@@ -6723,7 +7308,8 @@ bool AppWindow::HistoryRecallActiveForPane(
         history_recall_index_ >= history_recall_matches_.size()) {
         return false;
     }
-    if (pane->alt_screen || !SessionInputAllowedForPane(*pane)) {
+    if (!TmuxShellAssistAllowedForPane(*pane) ||
+        !SessionInputAllowedForPane(*pane)) {
         return false;
     }
     return pane->command_history.current_line() ==
@@ -6817,7 +7403,7 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
     if (pane == nullptr || pane != FocusedSessionPane()) {
         return;
     }
-    if (search_visible_ || pane->alt_screen ||
+    if (search_visible_ || !TmuxShellAssistAllowedForPane(*pane) ||
         ime_active_ || ime_result_pending_ ||
         !SessionInputAllowedForPane(*pane)) {
         CancelHistoryPopup();
@@ -6866,7 +7452,9 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
         app::CdPathParseResult parse;
         if (has_status && status.state == session::SessionState::kRunning) {
             std::wstring cwd;
-            if (Utf8ToWideStrict(status.current_directory, &cwd)) {
+            const std::string effective_cwd = EffectiveCwdForPane(
+                *pane, status.current_directory, TmuxProbeNowMs());
+            if (Utf8ToWideStrict(effective_cwd, &cwd)) {
                 parse = app::ParseCdPathPredictionLine(query, cwd);
             }
         }
@@ -6966,18 +7554,35 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
 
 void AppWindow::TrackSessionHistoryText(SessionTab* pane,
                                         std::wstring_view text) noexcept {
-    if (pane == nullptr || pane->alt_screen) {
+    if (pane == nullptr) {
+        return;
+    }
+    if (!TmuxShellAssistAllowedForPane(*pane)) {
+        // Input sent to an alternate-screen tmux shell while the gate is
+        // closed is not tracked; the remote line may now hold text, so fail
+        // closed instead of letting a later enable assume an empty prompt.
+        if (pane->alt_screen) {
+            InvalidateTmuxShellAssistForPane(pane);
+        }
         return;
     }
     pane->command_history.AppendText(text);
     if (pane->command_history.current_line().empty()) {
         bool reset_or_submit = false;
+        bool line_submitted = false;
         for (const wchar_t value : text) {
-            if (value == L'\r' || value == L'\n' ||
-                (value < 0x20 && value != L'\b')) {
+            if (value == L'\r' || value == L'\n') {
+                reset_or_submit = true;
+                line_submitted = true;
+                break;
+            }
+            if (value < 0x20 && value != L'\b') {
                 reset_or_submit = true;
                 break;
             }
+        }
+        if (line_submitted) {
+            ScheduleTmuxSubmitProbeForPane(pane);
         }
         if (reset_or_submit) {
             if (pane == FocusedSessionPane()) {
@@ -7049,8 +7654,8 @@ bool AppWindow::TryHandleHistoryRecallKey(WPARAM key) {
         return false;
     }
     SessionTab* pane = FocusedSessionPane();
-    if (pane == nullptr || pane->alt_screen || search_visible_ ||
-        !SessionInputAllowedForPane(*pane)) {
+    if (pane == nullptr || !TmuxShellAssistAllowedForPane(*pane) ||
+        search_visible_ || !SessionInputAllowedForPane(*pane)) {
         return false;
     }
     if (AltPressed() || ControlPressed() || ShiftPressed()) {
@@ -7125,7 +7730,7 @@ bool AppWindow::HandleHistoryKeyDown(WPARAM key) {
         // change the shell's line out of band. The line may still hold text,
         // so mark it unknown: typing must not extend a stale prefix, Tab fill
         // stays disabled, and the next CR/LF starts a fresh tracked line.
-        if (key == VK_UP || key == VK_DOWN ||
+        if (key == VK_UP || key == VK_DOWN || key == VK_TAB ||
             IsHistoryLineEditingKey(key)) {
             if (SessionTab* pane = FocusedSessionPane()) {
                 pane->command_history.InvalidateCurrentLine();
@@ -7171,7 +7776,7 @@ bool AppWindow::HandleHistoryKeyDown(WPARAM key) {
         break;
     }
 
-    if (IsHistoryLineEditingKey(key)) {
+    if (key == VK_TAB || IsHistoryLineEditingKey(key)) {
         if (SessionTab* pane = FocusedSessionPane()) {
             pane->command_history.InvalidateCurrentLine();
         }
@@ -9218,7 +9823,18 @@ bool AppWindow::HandleSessionKeyDown(WPARAM key) {
     event.shift = ShiftPressed();
     event.control = ControlPressed();
     event.alt = AltPressed();
-    return QueueSessionKey(event);
+    if (!QueueSessionKey(event)) {
+        return false;
+    }
+    SessionTab* pane = FocusedSessionPane();
+    if (pane != nullptr && pane->alt_screen &&
+        !TmuxShellAssistAllowedForPane(*pane)) {
+        // TUI/tmux-shell keys sent behind a closed gate can change the remote
+        // line out of band (Tab completion, editing keys, application
+        // bindings), so never keep trusting an older tracked line.
+        InvalidateTmuxShellAssistForPane(pane);
+    }
+    return true;
 }
 
 bool AppWindow::HandleFontShortcut(HWND hwnd, WPARAM key) {
@@ -9819,12 +10435,13 @@ bool AppWindow::SelectionAllowed() const noexcept {
     return pane->visible_line_ids.size() == grid->rows;
 }
 
-bool AppWindow::HitTestGridCell(int x, int y, bool clamp_to_grid,
-                                terminal::TextPoint* point) const noexcept {
+bool AppWindow::HitTestGridCellRaw(int x, int y, bool clamp_to_grid,
+                                   terminal::TextPoint* point) const noexcept {
     const SessionTab* pane = FocusedSessionPane();
     const render::GridLayout* grid = GridForPane(pane);
     if (point == nullptr || pane == nullptr || grid == nullptr ||
-        !SelectionAllowed()) {
+        !grid->valid || grid->rows == 0 || grid->columns == 0 ||
+        pane->visible_line_ids.size() < grid->rows) {
         return false;
     }
 
@@ -9878,6 +10495,14 @@ bool AppWindow::HitTestGridCell(int x, int y, bool clamp_to_grid,
     point->line_id = line_id;
     point->column = column;
     return true;
+}
+
+bool AppWindow::HitTestGridCell(int x, int y, bool clamp_to_grid,
+                                terminal::TextPoint* point) const noexcept {
+    if (!SelectionAllowed()) {
+        return false;
+    }
+    return HitTestGridCellRaw(x, y, clamp_to_grid, point);
 }
 
 bool AppWindow::VisibleRowForLine(std::uint64_t line_id,
@@ -9969,8 +10594,34 @@ void AppWindow::ReleaseSelectionCaptureForClickSelection() noexcept {
 bool AppWindow::HandleSelectionMouseDown(int x, int y) {
     SessionTab* pane = FocusedSessionPane();
     terminal::TextPoint point;
-    if (pane == nullptr || !HitTestGridCell(x, y, false, &point)) {
+    if (pane == nullptr) {
         return false;
+    }
+    if (!HitTestGridCell(x, y, false, &point)) {
+        // Tmux shell in the alternate screen keeps selection/copy
+        // unavailable, but a plain left click still arms the text-editor
+        // cursor-positioning gesture when the tmux gate allows it and the
+        // remote mouse stream is off (mouse_mode == 0).
+        const bool tmux_cursor_click =
+            pane->alt_screen && !AltPressed() && !ShiftPressed() &&
+            pane->last_frame != nullptr &&
+            pane->last_frame->screen.mouse_mode == 0 &&
+            TmuxShellAssistAllowedForPane(*pane) &&
+            SessionInputAllowedForPane(*pane) && !pane->read_only &&
+            !pane->stop_pending && !pane->closing &&
+            pane->scroll_target_offset == 0 &&
+            !pane->scroll_target_pending &&
+            !pane->scroll_request_in_flight && !HistoryPopupActive() &&
+            !search_visible_ && HitTestGridCellRaw(x, y, false, &point);
+        if (!tmux_cursor_click) {
+            return false;
+        }
+        pane->selection_drag_button_up = WM_LBUTTONUP;
+        pane->selection_drag_active = true;
+        if (hwnd_ != nullptr) {
+            SetCapture(hwnd_);
+        }
+        return true;
     }
 
     pane->selection_drag_button_up = WM_LBUTTONUP;
@@ -10069,19 +10720,19 @@ bool AppWindow::TryMoveCommandLineCursorAt(int x, int y) {
     const render::GridLayout* grid = GridForPane(pane);
     if (pane == nullptr || grid == nullptr || !grid->valid ||
         grid->rows == 0 || grid->columns == 0 || pane->worker == nullptr ||
-        pane->read_only || pane->alt_screen || pane->stop_pending ||
-        pane->closing || !pane->has_screen_snapshot || !pane->last_frame ||
-        !SessionInputAllowedForPane(*pane) || HistoryPopupActive() ||
-        search_visible_ || pane->scroll_target_offset != 0 ||
-        pane->scroll_target_pending || pane->scroll_request_in_flight) {
+        pane->read_only || !TmuxShellAssistAllowedForPane(*pane) ||
+        pane->stop_pending || pane->closing || !pane->has_screen_snapshot ||
+        !pane->last_frame || !SessionInputAllowedForPane(*pane) ||
+        HistoryPopupActive() || search_visible_ ||
+        pane->scroll_target_offset != 0 || pane->scroll_target_pending ||
+        pane->scroll_request_in_flight) {
         return false;
     }
 
     const terminal::ScreenSnapshot& screen = pane->last_frame->screen;
-    if (screen.alt_screen || screen.mouse_mode != 0 ||
-        screen.scroll_offset != 0 || !screen.cursor.visible ||
-        screen.rows != grid->rows || screen.cols != grid->columns ||
-        screen.lines.size() != screen.rows ||
+    if (screen.mouse_mode != 0 || screen.scroll_offset != 0 ||
+        !screen.cursor.visible || screen.rows != grid->rows ||
+        screen.cols != grid->columns || screen.lines.size() != screen.rows ||
         pane->visible_line_ids.size() != grid->rows ||
         screen.cursor.row >= screen.rows ||
         screen.cursor.column >= screen.cols) {
@@ -10089,7 +10740,7 @@ bool AppWindow::TryMoveCommandLineCursorAt(int x, int y) {
     }
 
     terminal::TextPoint click_point;
-    if (!HitTestGridCell(x, y, false, &click_point)) {
+    if (!HitTestGridCellRaw(x, y, false, &click_point)) {
         return false;
     }
     unsigned target_row = 0;
@@ -10825,7 +11476,19 @@ void AppWindow::ApplyFrameScrollStateForPane(
     const int actual_offset =
         alt_screen ? 0 : std::max(0, frame.screen.scroll_offset);
 
+    const bool alt_changed = pane->alt_screen != alt_screen;
     pane->alt_screen = alt_screen;
+    if (alt_changed) {
+        // Entering/leaving the outer alternate screen invalidates
+        // every previous probe result. A focused pane with the mode enabled
+        // re-probes immediately on entry; leaving stops polling and fails
+        // closed while the per-pane switch itself stays on.
+        ClearTmuxProbeStateForPane(pane);
+        if (pane == FocusedSessionPane()) {
+            RefreshTmuxProbeScheduling(hwnd_, alt_screen);
+            InvalidateStatusBar();
+        }
+    }
     pane->scroll_max_offset = max_offset;
     if (alt_screen && pane == FocusedSessionPane() && search_visible_) {
         CloseSearch(hwnd_, false);
@@ -10868,6 +11531,10 @@ void AppWindow::ResetScrollState() noexcept {
     Session().scroll_target_pending = false;
     Session().scroll_request_in_flight = false;
     Session().alt_screen = false;
+    ClearTmuxProbeStateForPane(&Session());
+    if (&Session() == FocusedSessionPane()) {
+        RefreshTmuxProbeScheduling(hwnd_, false);
+    }
 }
 
 bool AppWindow::ShiftPressed() const noexcept {
@@ -11065,6 +11732,7 @@ void AppWindow::BeginSessionStop(HWND hwnd, bool close_after_stop) {
 
     CancelImeComposition();
     CancelHistoryPopup();
+    ClearTmuxProbeStateForPane(pane);
     pane->input_enabled = false;
     pane->input_failed = false;
     pane->frame_apply_failed = false;
@@ -11087,6 +11755,9 @@ void AppWindow::BeginSessionStop(HWND hwnd, bool close_after_stop) {
     }
     pane->stop_pending = true;
     pane->close_after_stop = close_after_stop;
+    if (pane == FocusedSessionPane()) {
+        RefreshTmuxProbeScheduling(hwnd, false);
+    }
     UpdateMenuState(menu_);
     if (hwnd != nullptr) {
         InvalidateStatusBar();
@@ -11132,6 +11803,10 @@ void AppWindow::FinishSessionStop(HWND hwnd, SessionTab* tab) {
     tab->close_timer_active = false;
     tab->stop_pending = false;
     tab->input_enabled = false;
+    ClearTmuxProbeStateForPane(tab);
+    if (tab == FocusedSessionPane()) {
+        RefreshTmuxProbeScheduling(hwnd, false);
+    }
     if (tab->pane_retired) {
         // A closed split pane releases its worker and notification target as
         // soon as the worker reaches a terminal state. The primary pane object
@@ -11197,6 +11872,7 @@ void AppWindow::StopSessionBlocking() noexcept {
     Session().read_only = false;
     Session().pending_input.clear();
     Session().pending_high_surrogate = 0;
+    ClearTmuxProbeStateForPane(&Session());
     StopCursorBlink();
     ResetScrollState();
 }
@@ -11236,8 +11912,16 @@ void AppWindow::ResetSessionTimers(HWND hwnd) noexcept {
         if (selection_auto_scroll_timer_active_) {
             KillTimer(hwnd, kSelectionAutoScrollTimerId);
         }
+        if (tmux_probe_timer_active_) {
+            KillTimer(hwnd, kTmuxProbeTimerId);
+        }
+        if (tmux_submit_probe_timer_active_) {
+            KillTimer(hwnd, kTmuxSubmitProbeTimerId);
+        }
     }
     selection_auto_scroll_timer_active_ = false;
+    tmux_probe_timer_active_ = false;
+    tmux_submit_probe_timer_active_ = false;
     selection_auto_scroll_x_ = 0;
     selection_auto_scroll_y_ = 0;
     selection_auto_scroll_dy_ = 0;
@@ -11294,7 +11978,9 @@ void AppWindow::ClearPaneTextSnapshotForPendingFrame(SessionTab* pane) noexcept 
     pane->scroll_request_in_flight = false;
     pane->alt_screen = false;
     pane->missing_glyph_prompt = false;
+    ClearTmuxProbeStateForPane(pane);
     if (pane == FocusedSessionPane()) {
+        RefreshTmuxProbeScheduling(hwnd_, false);
         UpdateCursorBlink();
     }
 }
@@ -11597,9 +12283,49 @@ void AppWindow::AdoptSessionWorkerForTesting(
     Session().read_only = false;
     Session().pending_input.clear();
     Session().pending_high_surrogate = 0;
+    ClearTmuxProbeStateForPane(&Session());
     ResetScrollState();
+    RefreshTmuxProbeScheduling(hwnd_, true);
     UpdateMenuState(menu_);
     InvalidateStatusBar();
+}
+
+bool AppWindow::tmux_compat_enabled_for_pane_for_testing(
+    std::uint32_t pane_id) const noexcept {
+    const SessionTab* pane = session_pane_for_testing(pane_id);
+    return pane != nullptr && pane->tmux_compat_enabled;
+}
+
+bool AppWindow::tmux_probe_has_result_for_pane_for_testing(
+    std::uint32_t pane_id) const noexcept {
+    const SessionTab* pane = session_pane_for_testing(pane_id);
+    return pane != nullptr && pane->tmux_probe_has_result;
+}
+
+bool AppWindow::tmux_auto_detect_hint_for_pane_for_testing(
+    std::uint32_t pane_id) const noexcept {
+    const SessionTab* pane = session_pane_for_testing(pane_id);
+    return pane != nullptr && pane->tmux_auto_detect_hint;
+}
+
+bool AppWindow::tmux_auto_detect_pending_for_pane_for_testing(
+    std::uint32_t pane_id) const noexcept {
+    const SessionTab* pane = session_pane_for_testing(pane_id);
+    return pane != nullptr && pane->tmux_auto_detect_pending;
+}
+
+std::string AppWindow::tmux_probe_pane_id_for_pane_for_testing(
+    std::uint32_t pane_id) const {
+    const SessionTab* pane = session_pane_for_testing(pane_id);
+    if (pane == nullptr || !pane->tmux_probe_has_result) {
+        return {};
+    }
+    return pane->tmux_probe_result.pane_id;
+}
+
+bool AppWindow::tmux_shell_assist_allowed_for_testing() const noexcept {
+    const SessionTab* pane = FocusedSessionPane();
+    return pane != nullptr && TmuxShellAssistAllowedForPane(*pane);
 }
 
 SessionTab* AppWindow::SplitPaneForTesting(std::uint32_t tab_id,
@@ -11697,6 +12423,10 @@ bool AppWindow::AdoptSessionWorkerOnPaneForTesting(
     pane->read_only = false;
     pane->pending_input.clear();
     pane->pending_high_surrogate = 0;
+    ClearTmuxProbeStateForPane(pane);
+    if (pane == FocusedSessionPane()) {
+        RefreshTmuxProbeScheduling(hwnd_, true);
+    }
     if (pane == active_tab_) {
         ResetScrollState();
         UpdateMenuState(menu_);
@@ -11994,9 +12724,9 @@ void AppWindow::MaybePromptStartFailure(
     MessageBoxW(hwnd, text.c_str(), L"sutty session", MB_OK | MB_ICONERROR);
 }
 
-// Appends the user-facing connection identity to the status line. The
-// directory is reported by the remote shell through OSC 7; when the shell has
-// not reported one we say so instead of guessing from typed commands.
+// Appends the user-facing connection identity to the status line. The caller
+// passes the effective cwd (fresh tmux probe path, falling back to OSC 7 and
+// finally "cwd not reported" when neither is available).
 static void AppendSessionContext(wchar_t* buffer,
                           std::size_t size,
                           const SessionTab* tab,
@@ -12017,7 +12747,9 @@ static void AppendSessionContext(wchar_t* buffer,
         tab->connection_user.empty() ? L"-" : tab->connection_user.c_str();
     const wchar_t* cwd_text = cwd.empty() ? L"cwd not reported" : cwd.c_str();
     const std::size_t used = wcslen(buffer);
-    if (used + 200 >= size) {
+    // Reserve room for the optional tmux compatibility hint appended after
+    // the connection context; when tmux mode is off the output is unchanged.
+    if (used + 230 >= size) {
         return;
     }
     const wchar_t* separator = used == 0 ? L"" : L"  ";
@@ -12081,6 +12813,8 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
     } else if (pane.worker != nullptr) {
         try {
             const session::SessionStatus status = pane.worker->status();
+            const std::string effective_cwd = EffectiveCwdForPane(
+                pane, status.current_directory, TmuxProbeNowMs());
             std::wstring end_text;
             try {
                 end_text = session::BuildEndReasonText(
@@ -12117,7 +12851,7 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
                            L"STATUS: connection lost — reconnecting %u/%u",
                            attempt, max_attempts);
                 AppendSessionContext(
-                    buffer, size, &pane, status.current_directory);
+                    buffer, size, &pane, effective_cwd);
             } else if (status.state == session::SessionState::kDisconnected) {
                 swprintf_s(
                     buffer,
@@ -12125,7 +12859,7 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
                     L"STATUS: connection lost — auto reconnect stopped; "
                     L"Session > Reconnect");
                 AppendSessionContext(
-                    buffer, size, &pane, status.current_directory);
+                    buffer, size, &pane, effective_cwd);
             } else if (status.state == session::SessionState::kFailed) {
                 // A failed state without a recognized reason must still avoid
                 // leaking error.detail.
@@ -12145,7 +12879,7 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
                     status_columns,
                     status_rows);
                 AppendSessionContext(
-                    buffer, size, &pane, status.current_directory);
+                    buffer, size, &pane, effective_cwd);
             } else if (pane.input_failed) {
                 swprintf_s(
                     buffer,
@@ -12155,13 +12889,14 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
                     status_columns,
                     status_rows);
                 AppendSessionContext(
-                    buffer, size, &pane, status.current_directory);
+                    buffer, size, &pane, effective_cwd);
             } else {
                 // Normal running state: keep the bar quiet and show only the
                 // connection identity and remote working directory. Technical
                 // state/font telemetry is reserved for failure branches above.
                 AppendSessionContext(
-                    buffer, size, &pane, status.current_directory);
+                    buffer, size, &pane, effective_cwd);
+                AppendTmuxCompatStatus(buffer, size);
             }
         } catch (...) {
             swprintf_s(buffer, size, L"STATUS: session state unavailable");
@@ -12423,6 +13158,10 @@ bool AppWindow::MenuCommandEnabled(CommandId command) const noexcept {
         return CanSplitActivePane(SplitDirection::kBottom);
     case CommandId::kSessionClosePane:
         return CanCloseActivePane();
+    case CommandId::kSessionTmuxCompat:
+        // A per-pane toggle, available while the focused pane's
+        // worker is running; the check mark is refreshed by UpdateMenuState.
+        return CanToggleTmuxCompatForFocusedPane();
     case CommandId::kSessionReconnect:
         // manual reconnect applies to the focused pane
         // and is valid only after automatic backoff has exhausted.
@@ -12484,8 +13223,12 @@ HMENU AppWindow::BuildMenu() {
                     return nullptr;
                 }
             }
-            const UINT flags =
+            UINT flags =
                 MF_STRING | (MenuCommandEnabled(command.id) ? MF_ENABLED : MF_GRAYED);
+            if (command.id == CommandId::kSessionTmuxCompat &&
+                TmuxCompatCheckedForFocusedPane()) {
+                flags |= MF_CHECKED;
+            }
             const std::wstring menu_text = CommandMenuText(command);
             if (AppendMenuW(
                     popup,
@@ -12524,6 +13267,14 @@ void AppWindow::UpdateMenuState(HMENU menu) {
             const UINT flags =
                 MF_BYCOMMAND | (MenuCommandEnabled(command.id) ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(menu, static_cast<UINT>(command.id), flags);
+            if (command.id == CommandId::kSessionTmuxCompat) {
+                CheckMenuItem(menu, static_cast<UINT>(command.id),
+                              static_cast<UINT>(
+                                  MF_BYCOMMAND |
+                                  (TmuxCompatCheckedForFocusedPane()
+                                       ? MF_CHECKED
+                                       : MF_UNCHECKED)));
+            }
         }
     }
 }
@@ -12537,7 +13288,8 @@ void AppWindow::HandleCommand(HWND hwnd, WPARAM wparam) {
     if (modal_depth_ > 0 &&
         (command == CommandId::kSessionSplitRight ||
          command == CommandId::kSessionSplitDown ||
-         command == CommandId::kSessionClosePane)) {
+         command == CommandId::kSessionClosePane ||
+         command == CommandId::kSessionTmuxCompat)) {
         // Modal dialogs (connection, host-key, about/help) suppress pane
         // commands even if a queued accelerator/menu message arrives.
         return;
@@ -12589,6 +13341,9 @@ void AppWindow::HandleCommand(HWND hwnd, WPARAM wparam) {
         if (CanCloseActivePane()) {
             CloseFocusedPane();
         }
+        break;
+    case CommandId::kSessionTmuxCompat:
+        ToggleTmuxCompatForFocusedPane(hwnd);
         break;
     case CommandId::kViewIncreaseFont:
         SetFontSizePoints(font_points_ + render::kFontSizeStepPoints);

@@ -1,6 +1,7 @@
 #include "session_worker.h"
 #include "session_worker_internal.h"
 #include "terminal_types.h"
+#include "tmux_probe.h"
 #include "sutty/diagnostics.h"
 
 #include <algorithm>
@@ -42,6 +43,7 @@ using sutty::session::SessionObserver;
 using sutty::session::SessionState;
 using sutty::session::SessionStatus;
 using sutty::session::SessionWorker;
+using sutty::session::TmuxStateResult;
 using sutty::session::detail::SessionWorkerTestHooks;
 using sutty::terminal::Cell;
 using sutty::terminal::ScreenSnapshot;
@@ -237,6 +239,19 @@ struct FakeState {
     bool block_cd_exec = false;
     bool cd_exec_started = false;
     bool cd_exec_release = false;
+    // tmux probe exec responses, independent of history and cd exec.
+    bool tmux_exec_ok = true;
+    bool tmux_exec_truncated = false;
+    bool tmux_exec_timeout = false;
+    int tmux_exec_exit_status = 0;
+    std::string tmux_exec_stdout;
+    std::string tmux_exec_last_command;
+    unsigned tmux_exec_last_timeout_ms = 0;
+    std::size_t tmux_exec_last_max_output_bytes = 0;
+    int tmux_exec_calls = 0;
+    bool block_tmux_exec = false;
+    bool tmux_exec_started = false;
+    bool tmux_exec_release = false;
     std::atomic<bool> connect_ok{true};
     std::atomic<int> connect_failures{0};
     std::atomic<int> connect_stage{
@@ -423,6 +438,68 @@ struct FakeState {
     {
         std::lock_guard<std::mutex> lock(mutex);
         return cd_exec_last_timeout_ms;
+    }
+
+    void SetTmuxExecResponse(std::string stdout_text, bool ok = true,
+                             bool truncated = false, bool timeout = false,
+                             int exit_status = 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        tmux_exec_stdout = std::move(stdout_text);
+        tmux_exec_ok = ok;
+        tmux_exec_truncated = truncated;
+        tmux_exec_timeout = timeout;
+        tmux_exec_exit_status = exit_status;
+    }
+
+    void SetBlockTmuxExec(bool block)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        block_tmux_exec = block;
+        if (block) {
+            tmux_exec_started = false;
+            tmux_exec_release = false;
+        }
+        cv.notify_all();
+    }
+
+    void ReleaseTmuxExec()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            tmux_exec_release = true;
+        }
+        cv.notify_all();
+    }
+
+    bool TmuxExecStarted()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return tmux_exec_started;
+    }
+
+    int TmuxExecCalls()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return tmux_exec_calls;
+    }
+
+    std::string TmuxExecLastCommand()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return tmux_exec_last_command;
+    }
+
+    unsigned TmuxExecLastTimeoutMs()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return tmux_exec_last_timeout_ms;
+    }
+
+    std::size_t TmuxExecLastMaxOutputBytes()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return tmux_exec_last_max_output_bytes;
     }
 
     void ReleaseConnect()
@@ -774,6 +851,48 @@ public:
             error->Clear();
         }
         std::unique_lock<std::mutex> lock(state_->mutex);
+        if (command.find("tmux list-clients") != std::string_view::npos) {
+            state_->tmux_exec_last_command.assign(command.data(),
+                                                  command.size());
+            state_->tmux_exec_last_timeout_ms = timeout_ms;
+            state_->tmux_exec_last_max_output_bytes = max_output_bytes;
+            ++state_->tmux_exec_calls;
+            state_->tmux_exec_started = true;
+            state_->cv.notify_all();
+            if (state_->block_tmux_exec && !state_->tmux_exec_release) {
+                state_->cv.wait(lock, [this]() {
+                    return state_->tmux_exec_release;
+                });
+            }
+            if (!state_->tmux_exec_ok) {
+                if (error != nullptr) {
+                    error->stage = sutty::ssh::SshStage::kIo;
+                    error->source = sutty::ssh::SshErrorSource::kInternal;
+                    error->code = state_->tmux_exec_timeout ? 1460 : 1;
+                    error->detail = state_->tmux_exec_timeout
+                                        ? L"read-only command timed out"
+                                        : L"fake tmux exec failure";
+                }
+                return false;
+            }
+            std::string tmux_output = state_->tmux_exec_stdout;
+            if (max_output_bytes > 0 &&
+                tmux_output.size() > max_output_bytes) {
+                tmux_output.resize(max_output_bytes);
+                if (truncated != nullptr) {
+                    *truncated = true;
+                }
+            } else if (truncated != nullptr) {
+                *truncated = state_->tmux_exec_truncated;
+            }
+            if (stdout_text != nullptr) {
+                *stdout_text = std::move(tmux_output);
+            }
+            if (exit_status != nullptr) {
+                *exit_status = state_->tmux_exec_exit_status;
+            }
+            return true;
+        }
         if (command.find("HISTFILE") != std::string_view::npos) {
             state_->history_exec_last_command.assign(command.data(),
                                                      command.size());
@@ -882,6 +1001,8 @@ public:
             history_count_.fetch_add(1);
         } else if (notification == SessionNotification::kCdDirectoryReady) {
             cd_count_.fetch_add(1);
+        } else if (notification == SessionNotification::kTmuxStateReady) {
+            tmux_count_.fetch_add(1);
         } else {
             state_count_.fetch_add(1);
         }
@@ -894,6 +1015,7 @@ public:
     int reveal_count() const noexcept { return reveal_count_.load(); }
     int history_count() const noexcept { return history_count_.load(); }
     int cd_count() const noexcept { return cd_count_.load(); }
+    int tmux_count() const noexcept { return tmux_count_.load(); }
 
 private:
     std::atomic<int> frame_count_{0};
@@ -902,6 +1024,7 @@ private:
     std::atomic<int> reveal_count_{0};
     std::atomic<int> history_count_{0};
     std::atomic<int> cd_count_{0};
+    std::atomic<int> tmux_count_{0};
 };
 
 class FailOnceFrameObserver final : public SessionObserver {
@@ -1086,6 +1209,23 @@ CdDirectoryResult WaitForCdDirectoryResult(
     WaitUntil([&worker, request_id, &found]() {
         CdDirectoryResult result;
         if (!worker.TakeCdDirectoryResult(&result) ||
+            result.request_id != request_id) {
+            return false;
+        }
+        found = std::move(result);
+        return true;
+    }, timeout_ms);
+    return found;
+}
+
+TmuxStateResult WaitForTmuxStateResult(
+    SessionWorker& worker, std::uint64_t request_id,
+    unsigned timeout_ms = kWaitMs)
+{
+    TmuxStateResult found;
+    WaitUntil([&worker, request_id, &found]() {
+        TmuxStateResult result;
+        if (!worker.TakeTmuxStateResult(&result) ||
             result.request_id != request_id) {
             return false;
         }
@@ -1997,13 +2137,18 @@ bool TestQueueLimits()
                             WaitForState(*worker, SessionState::kRunning), true);
             ok &= CheckBool("queue.writes",
                             WaitUntil([state]() {
-                                return state->CountPrefix("write:") ==
-                                       sutty::session::kInputQueueMaxCommands;
+                                return state->CountPrefix("write:") == 1;
                             }, 5000),
                             true);
             ok &= CheckInt("queue.write_count",
                            static_cast<int>(state->CountPrefix("write:")),
-                           static_cast<int>(sutty::session::kInputQueueMaxCommands));
+                           1);
+            // Consecutive queued byte input is coalesced into one write.
+            ok &= CheckBool(
+                "queue.write_content",
+                state->Contains("write:" + std::string(
+                    sutty::session::kInputQueueMaxCommands, 'a')),
+                true);
             worker->RequestStop();
             ok &= CheckBool("queue.stopped", worker->WaitForStopped(kWaitMs),
                             true);
@@ -2752,6 +2897,495 @@ bool TestRemoteHistory()
     ok &= CheckCode("history.stop.code", error.code,
                     SessionErrorCode::kStopped);
     ok &= CheckBool("history.stop.id", request_id == 0, true);
+    return ok;
+}
+
+bool TestTmuxStateParser()
+{
+    bool ok = true;
+    using namespace sutty::session;
+    ok &= CheckInt("tmux.const.interval", static_cast<int>(kTmuxProbeIntervalMs),
+                   500);
+    ok &= CheckInt("tmux.const.timeout", static_cast<int>(kTmuxProbeTimeoutMs),
+                   1000);
+    ok &= CheckInt("tmux.const.fresh", static_cast<int>(kTmuxProbeFreshMs),
+                   1600);
+    ok &= CheckInt("tmux.const.submit_delay",
+                   static_cast<int>(kTmuxSubmitProbeDelayMs), 200);
+    ok &= CheckInt("tmux.const.max_bytes",
+                   static_cast<int>(kTmuxProbeMaxBytes), 8192);
+
+    const std::string command = BuildTmuxStateQueryCommand();
+    ok &= CheckBool("tmux.command.sh_prefix",
+                    command.rfind("/bin/sh -c '", 0) == 0, true);
+    ok &= CheckBool("tmux.command.sh_suffix",
+                    !command.empty() && command.back() == '\'', true);
+    ok &= CheckInt("tmux.command.single_quote_count",
+                   static_cast<int>(
+                       std::count(command.begin(), command.end(), '\'')),
+                   2);
+    ok &= CheckBool("tmux.command.tmux_path",
+                    command.find("command -v tmux") != std::string::npos, true);
+    ok &= CheckBool("tmux.command.unset_env",
+                    command.find("unset TMUX TMUX_PANE") !=
+                        std::string::npos,
+                    true);
+    ok &= CheckBool("tmux.command.list_clients",
+                    command.find("tmux list-clients -F") != std::string::npos,
+                    true);
+    ok &= CheckBool("tmux.command.fields",
+                    command.find("#{pane_id}") != std::string::npos &&
+                        command.find("#{pane_current_command}") !=
+                            std::string::npos &&
+                        command.find("#{pane_current_path}") !=
+                            std::string::npos &&
+                        command.find("#{pane_in_mode}") != std::string::npos &&
+                        command.find("#{pane_dead}") != std::string::npos,
+                    true);
+    ok &= CheckBool("tmux.command.exit_codes",
+                    command.find("exit 127") != std::string::npos &&
+                        command.find("exit 1") != std::string::npos &&
+                        command.find("exit 2") != std::string::npos &&
+                        command.find("exit 3") != std::string::npos,
+                    true);
+
+    TmuxStateResult result;
+    ok &= CheckBool("tmux.parse.null",
+                    ParseTmuxStateOutput("%0\tbash\t/tmp\t0\t0\n", nullptr),
+                    false);
+    ok &= CheckBool("tmux.parse.valid",
+                    ParseTmuxStateOutput("%0\tbash\t/tmp\t0\t0\n", &result),
+                    true);
+    ok &= CheckBool("tmux.parse.valid.ok", result.ok, true);
+    ok &= CheckInt("tmux.parse.valid.clients",
+                   static_cast<int>(result.client_count), 1);
+    ok &= CheckString("tmux.parse.valid.id", result.pane_id, "%0");
+    ok &= CheckString("tmux.parse.valid.command",
+                      result.pane_current_command, "bash");
+    ok &= CheckString("tmux.parse.valid.path", result.pane_current_path,
+                      "/tmp");
+    ok &= CheckBool("tmux.parse.valid.in_mode", result.pane_in_mode, false);
+    ok &= CheckBool("tmux.parse.valid.dead", result.pane_dead, false);
+    ok &= CheckCode("tmux.parse.valid.error", result.error.code,
+                    SessionErrorCode::kNone);
+
+    result = TmuxStateResult{};
+    ok &= CheckBool("tmux.parse.crlf_flags",
+                    ParseTmuxStateOutput(
+                        "%12\tvim\t/a b/\xe4\xb8\xad\xe6\x96\x87|\t1\t1\r\n",
+                        &result),
+                    true);
+    ok &= CheckString("tmux.parse.crlf.id", result.pane_id, "%12");
+    ok &= CheckString("tmux.parse.crlf.command",
+                      result.pane_current_command, "vim");
+    ok &= CheckString("tmux.parse.crlf.path", result.pane_current_path,
+                      "/a b/\xe4\xb8\xad\xe6\x96\x87|");
+    ok &= CheckBool("tmux.parse.crlf.in_mode", result.pane_in_mode, true);
+    ok &= CheckBool("tmux.parse.crlf.dead", result.pane_dead, true);
+
+    result = TmuxStateResult{};
+    ok &= CheckBool("tmux.parse.path_tab",
+                    ParseTmuxStateOutput("%3\tbash\t/tmp/a\tb\t0\t0\n",
+                                         &result),
+                    true);
+    ok &= CheckString("tmux.parse.path_tab.path", result.pane_current_path,
+                      "/tmp/a\tb");
+
+    result = TmuxStateResult{};
+    ok &= CheckBool("tmux.parse.empty_path",
+                    ParseTmuxStateOutput("%5\tsh\t\t0\t1\n", &result), true);
+    ok &= CheckString("tmux.parse.empty_path.path", result.pane_current_path,
+                      "");
+    ok &= CheckBool("tmux.parse.empty_path.dead", result.pane_dead, true);
+
+    TmuxStateResult unchanged;
+    unchanged.request_id = 77;
+    unchanged.ok = true;
+    unchanged.client_count = 1;
+    unchanged.pane_id = "%9";
+    unchanged.error.code = SessionErrorCode::kBusy;
+    ok &= CheckBool("tmux.parse.failure.no_mutation",
+                    ParseTmuxStateOutput("garbage\n", &unchanged), false);
+    ok &= CheckBool("tmux.parse.failure.keep_id",
+                    unchanged.request_id == 77 &&
+                        unchanged.ok && unchanged.client_count == 1 &&
+                        unchanged.pane_id == "%9" &&
+                        unchanged.error.code == SessionErrorCode::kBusy,
+                    true);
+
+    std::string control_command = "%0\tba";
+    control_command.push_back('\x01');
+    control_command += "sh\t/tmp\t0\t0\n";
+    std::string oversized = "%0\tbash\t";
+    oversized.append(kTmuxProbeMaxBytes, 'a');
+    oversized += "\t0\t0\n";
+    const std::string invalid_cases[] = {
+        "",
+        "%0\tbash\t/tmp\t0\t0",
+        "\n",
+        "%0\tbash\t/tmp\t0\t0\n\n",
+        "%0\tbash\t/tmp\n\t0\t0\n",
+        "%0\tbash\t/tmp\rx\t0\t0\n",
+        "%0\tbash\t/tmp\t0\n",
+        "\tbash\t/tmp\t0\t0\n",
+        "%\tbash\t/tmp\t0\t0\n",
+        "%1a\tbash\t/tmp\t0\t0\n",
+        "0\tbash\t/tmp\t0\t0\n",
+        "%0\tbash\t/tmp\t2\t0\n",
+        "%0\tbash\t/tmp\t\t0\n",
+        "%0\tbash\t/tmp\t0\t\n",
+        "%0\tbash\t/tmp\t0\tyes\n",
+        control_command,
+        oversized,
+    };
+    int invalid_index = 0;
+    for (const std::string& payload : invalid_cases) {
+        const std::string label =
+            "tmux.parse.invalid." + std::to_string(invalid_index++);
+        result = TmuxStateResult{};
+        ok &= CheckBool(label.c_str(),
+                        ParseTmuxStateOutput(payload, &result), false);
+    }
+    return ok;
+}
+
+bool TestTmuxStateProbe()
+{
+    bool ok = true;
+    using namespace sutty::session;
+    auto state = std::make_shared<FakeState>();
+    state->block_connect = true;
+    RecordingObserver observer;
+    SessionWorkerTestHooks hooks;
+    auto worker = MakeWorker(state, &observer, &hooks);
+    ok &= CheckBool("tmux.create", worker != nullptr, true);
+    if (!worker) {
+        return false;
+    }
+
+    SessionError error;
+    std::uint64_t request_id = 99;
+    ok &= CheckBool("tmux.idle.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), false);
+    ok &= CheckCode("tmux.idle.code", error.code,
+                    SessionErrorCode::kNotInitialized);
+    ok &= CheckBool("tmux.idle.id", request_id == 0, true);
+    ok &= CheckBool("tmux.null.post",
+                    worker->PostTmuxStateRequest(nullptr, &error), false);
+    ok &= CheckCode("tmux.null.code", error.code,
+                    SessionErrorCode::kInvalidArgument);
+
+    ok &= CheckBool("tmux.start", worker->Start(&error), true);
+    ok &= CheckBool("tmux.connect.blocked",
+                    WaitUntil([&state]() {
+                        return state->Contains("connect");
+                    }),
+                    true);
+    request_id = 0;
+    ok &= CheckBool("tmux.starting.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), false);
+    ok &= CheckCode("tmux.starting.code", error.code,
+                    SessionErrorCode::kBusy);
+    ok &= CheckBool("tmux.starting.id", request_id == 0, true);
+
+    state->ReleaseConnect();
+    ok &= CheckBool("tmux.running",
+                    WaitForState(*worker, SessionState::kRunning), true);
+    if (!ok) {
+        worker->RequestStop();
+        (void)worker->WaitForStopped(kWaitMs);
+        return false;
+    }
+
+    state->SetTmuxExecResponse("%0\tbash\t/tmp\t0\t0\n");
+    request_id = 0;
+    ok &= CheckBool("tmux.valid.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    ok &= CheckCode("tmux.valid.error", error.code,
+                    SessionErrorCode::kNone);
+    ok &= CheckBool("tmux.valid.id", request_id != 0, true);
+    TmuxStateResult result =
+        WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.valid.result", result.ok, true);
+    ok &= CheckBool("tmux.valid.request", result.request_id == request_id,
+                    true);
+    ok &= CheckInt("tmux.valid.clients",
+                   static_cast<int>(result.client_count), 1);
+    ok &= CheckString("tmux.valid.pane", result.pane_id, "%0");
+    ok &= CheckString("tmux.valid.command", result.pane_current_command,
+                      "bash");
+    ok &= CheckString("tmux.valid.path", result.pane_current_path, "/tmp");
+    ok &= CheckBool("tmux.valid.notify", observer.tmux_count() > 0, true);
+    ok &= CheckInt("tmux.valid.timeout",
+                   static_cast<int>(state->TmuxExecLastTimeoutMs()),
+                   static_cast<int>(kTmuxProbeTimeoutMs));
+    ok &= CheckBool("tmux.valid.max_bytes",
+                    state->TmuxExecLastMaxOutputBytes() ==
+                        kTmuxProbeMaxBytes,
+                    true);
+    ok &= CheckString("tmux.valid.exact_command",
+                      state->TmuxExecLastCommand(),
+                      BuildTmuxStateQueryCommand());
+
+    // Non-zero probe statuses (no tmux, no client, no server, multi-client)
+    // and malformed/truncated/exec-failed responses all fail closed without
+    // disturbing the interactive session.
+    state->SetTmuxExecResponse("", true, false, false, 127);
+    request_id = 0;
+    ok &= CheckBool("tmux.status.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    result = WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.status.ok", result.ok, false);
+    ok &= CheckCode("tmux.status.code", result.error.code,
+                    SessionErrorCode::kSshFailure);
+    ok &= CheckInt("tmux.status.clients",
+                   static_cast<int>(result.client_count), 0);
+
+    state->SetTmuxExecResponse("%0\tbash\t/tmp\t0\t0\n", true, true);
+    request_id = 0;
+    ok &= CheckBool("tmux.truncated.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    result = WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.truncated.ok", result.ok, false);
+    ok &= CheckCode("tmux.truncated.code", result.error.code,
+                    SessionErrorCode::kInvalidArgument);
+
+    state->SetTmuxExecResponse("garbage\n");
+    request_id = 0;
+    ok &= CheckBool("tmux.malformed.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    result = WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.malformed.ok", result.ok, false);
+    ok &= CheckCode("tmux.malformed.code", result.error.code,
+                    SessionErrorCode::kInvalidArgument);
+    ok &= CheckString("tmux.malformed.pane", result.pane_id, "");
+
+    state->SetTmuxExecResponse("", false, false, true);
+    request_id = 0;
+    ok &= CheckBool("tmux.exec_fail.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    result = WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.exec_fail.ok", result.ok, false);
+    ok &= CheckCode("tmux.exec_fail.code", result.error.code,
+                    SessionErrorCode::kSshFailure);
+    ok &= CheckBool("tmux.exec_fail.timeout", result.error.ssh_code == 1460,
+                    true);
+    ok &= CheckBool("tmux.exec_fail.session_alive",
+                    worker->status().state == SessionState::kRunning, true);
+
+    // Latest-wins: a second request posted while the first exec is blocked
+    // replaces it; the stale first result is never delivered.
+    state->SetBlockTmuxExec(true);
+    state->SetTmuxExecResponse("%1\tbash\t/first\t0\t0\n");
+    std::uint64_t first_id = 0;
+    std::uint64_t second_id = 0;
+    ok &= CheckBool("tmux.latest.first.post",
+                    worker->PostTmuxStateRequest(&first_id, &error), true);
+    ok &= CheckBool("tmux.latest.first.started",
+                    WaitUntil([&state]() {
+                        return state->TmuxExecStarted();
+                    }),
+                    true);
+    state->SetTmuxExecResponse("%2\tzsh\t/second\t1\t1\n");
+    ok &= CheckBool("tmux.latest.second.post",
+                    worker->PostTmuxStateRequest(&second_id, &error), true);
+    ok &= CheckBool("tmux.latest.order", second_id > first_id, true);
+    state->ReleaseTmuxExec();
+    result = WaitForTmuxStateResult(*worker, second_id);
+    ok &= CheckBool("tmux.latest.ok", result.ok, true);
+    ok &= CheckBool("tmux.latest.request", result.request_id == second_id,
+                    true);
+    ok &= CheckString("tmux.latest.pane", result.pane_id, "%2");
+    ok &= CheckString("tmux.latest.command", result.pane_current_command,
+                      "zsh");
+    ok &= CheckString("tmux.latest.path", result.pane_current_path,
+                      "/second");
+    ok &= CheckBool("tmux.latest.in_mode", result.pane_in_mode, true);
+    ok &= CheckBool("tmux.latest.dead", result.pane_dead, true);
+    ok &= CheckInt("tmux.latest.exec_calls",
+                   state->TmuxExecCalls() >= 2 ? 2 : 1, 2);
+    int tmux_calls = state->TmuxExecCalls();
+    TmuxStateResult extra;
+    ok &= CheckBool("tmux.latest.no_stale",
+                    worker->TakeTmuxStateResult(&extra), false);
+    state->SetBlockTmuxExec(false);
+
+    // Separate slot: a tmux probe does not overwrite an unconsumed history
+    // result, and the probe does not preempt a blocked history exec.
+    state->SetHistoryExecResponse("sutty-history-v1:bash\nhistory-line\n");
+    std::uint64_t history_id = 0;
+    ok &= CheckBool("tmux.slot.history.post",
+                    worker->PostRemoteHistoryRequest(&history_id, &error),
+                    true);
+    ok &= CheckBool("tmux.slot.history.done",
+                    WaitUntil([&state]() {
+                        return state->HistoryExecCalls() >= 1;
+                    }),
+                    true);
+    state->SetTmuxExecResponse("%3\tbash\t/after-history\t0\t0\n");
+    request_id = 0;
+    ok &= CheckBool("tmux.slot.probe.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    result = WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.slot.probe.ok", result.ok, true);
+    RemoteHistoryResult history_result;
+    ok &= CheckBool("tmux.slot.history.result",
+                    worker->TakeRemoteHistoryResult(&history_result), true);
+    ok &= CheckBool("tmux.slot.history.id",
+                    history_result.request_id == history_id, true);
+    ok &= CheckString("tmux.slot.history.raw", history_result.raw,
+                      "history-line\n");
+    ok &= CheckInt("tmux.slot.probe.calls",
+                   state->TmuxExecCalls() - tmux_calls, 1);
+
+    state->SetBlockHistoryExec(true);
+    state->SetHistoryExecResponse("sutty-history-v1:bash\nblocked\n");
+    const int history_calls_before = state->HistoryExecCalls();
+    history_id = 0;
+    ok &= CheckBool("tmux.yield.history.post",
+                    worker->PostRemoteHistoryRequest(&history_id, &error),
+                    true);
+    ok &= CheckBool("tmux.yield.history.started",
+                    WaitUntil([&state, history_calls_before]() {
+                        return state->HistoryExecCalls() >
+                                   history_calls_before &&
+                               state->HistoryExecStarted();
+                    }),
+                    true);
+    tmux_calls = state->TmuxExecCalls();
+    request_id = 0;
+    ok &= CheckBool("tmux.yield.probe.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ok &= CheckInt("tmux.yield.no_preempt", state->TmuxExecCalls(),
+                   tmux_calls);
+    state->ReleaseHistoryExec();
+    result = WaitForTmuxStateResult(*worker, request_id);
+    ok &= CheckBool("tmux.yield.probe.ok", result.ok, true);
+    ok &= CheckBool("tmux.yield.history.result",
+                    WaitForRemoteHistoryResult(*worker, history_id).ok, true);
+    state->SetBlockHistoryExec(false);
+
+    worker->RequestStop();
+    ok &= CheckBool("tmux.stop.wait", worker->WaitForStopped(kWaitMs), true);
+    request_id = 0;
+    ok &= CheckBool("tmux.stop.post",
+                    worker->PostTmuxStateRequest(&request_id, &error), false);
+    ok &= CheckCode("tmux.stop.code", error.code, SessionErrorCode::kStopped);
+    ok &= CheckBool("tmux.stop.id", request_id == 0, true);
+    ok &= CheckBool("tmux.stop.no_result",
+                    worker->TakeTmuxStateResult(&extra), false);
+
+    // Probe yields while a debounced cd query is still pending, then runs
+    // after the cd query completes.
+    auto debounce_state = std::make_shared<FakeState>();
+    RecordingObserver debounce_observer;
+    SessionWorkerTestHooks debounce_hooks;
+    debounce_hooks.cd_prediction_debounce_ms.store(10000);
+    auto debounce_worker =
+        MakeWorker(debounce_state, &debounce_observer, &debounce_hooks);
+    ok &= CheckBool("tmux.debounce.create", debounce_worker != nullptr, true);
+    if (debounce_worker && debounce_worker->Start(nullptr) &&
+        WaitForState(*debounce_worker, SessionState::kRunning)) {
+        debounce_state->SetCdExecResponse("dirA/\n");
+        debounce_state->SetTmuxExecResponse("%4\tbash\t/tmp\t0\t0\n");
+        CdDirectoryQuery query;
+        query.root = CdDirectoryQueryRoot::kAbsolute;
+        query.directory = "/tmp";
+        std::uint64_t cd_id = 0;
+        ok &= CheckBool("tmux.debounce.cd.post",
+                        debounce_worker->PostCdDirectoryRequest(
+                            query, &cd_id, &error),
+                        true);
+        std::uint64_t tmux_id = 0;
+        ok &= CheckBool("tmux.debounce.probe.post",
+                        debounce_worker->PostTmuxStateRequest(&tmux_id,
+                                                              &error),
+                        true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ok &= CheckInt("tmux.debounce.yield_cd",
+                       debounce_state->TmuxExecCalls(), 0);
+        debounce_hooks.cd_prediction_clock_offset_ms.store(10000);
+        result = WaitForTmuxStateResult(*debounce_worker, tmux_id);
+        ok &= CheckBool("tmux.debounce.probe.ok", result.ok, true);
+        ok &= CheckBool("tmux.debounce.cd.ok",
+                        WaitForCdDirectoryResult(*debounce_worker, cd_id).ok,
+                        true);
+        debounce_worker->RequestStop();
+        (void)debounce_worker->WaitForStopped(kWaitMs);
+    } else {
+        ok &= CheckBool("tmux.debounce.start", false, true);
+    }
+
+    // Reconnect clears pending/result probe state; a fresh probe is required
+    // after reconnecting and disconnected state rejects new requests.
+    auto reconnect_state = std::make_shared<FakeState>();
+    RecordingObserver reconnect_observer;
+    SessionWorkerTestHooks reconnect_hooks;
+    reconnect_hooks.reconnect_delay_scale.store(0);
+    std::atomic<int> factory_calls{0};
+    auto reconnect_worker = MakeFactoryWorker(
+        reconnect_state, &reconnect_observer, &reconnect_hooks,
+        &factory_calls);
+    ok &= CheckBool("tmux.reconnect.create", reconnect_worker != nullptr,
+                    true);
+    if (reconnect_worker && reconnect_worker->Start(nullptr) &&
+        WaitForState(*reconnect_worker, SessionState::kRunning)) {
+        reconnect_state->SetTmuxExecResponse("%5\tbash\t/srv\t0\t0\n");
+        std::uint64_t reconnect_id = 0;
+        ok &= CheckBool("tmux.reconnect.first.post",
+                        reconnect_worker->PostTmuxStateRequest(
+                            &reconnect_id, &error),
+                        true);
+        ok &= CheckBool("tmux.reconnect.first.notify",
+                        WaitUntil([&reconnect_observer]() {
+                            return reconnect_observer.tmux_count() > 0;
+                        }),
+                        true);
+        reconnect_state->connect_ok.store(false);
+        reconnect_hooks.reconnect_requested.store(true);
+        ok &= CheckBool("tmux.reconnect.disconnected",
+                        WaitForState(*reconnect_worker,
+                                     SessionState::kDisconnected, 5000),
+                        true);
+        TmuxStateResult stale;
+        ok &= CheckBool("tmux.reconnect.result_cleared",
+                        reconnect_worker->TakeTmuxStateResult(&stale), false);
+        request_id = 99;
+        ok &= CheckBool("tmux.reconnect.disconnected.post",
+                        reconnect_worker->PostTmuxStateRequest(
+                            &request_id, &error),
+                        false);
+        ok &= CheckCode("tmux.reconnect.disconnected.code", error.code,
+                        SessionErrorCode::kBusy);
+        ok &= CheckBool("tmux.reconnect.disconnected.id",
+                        request_id == 0, true);
+
+        reconnect_state->connect_ok.store(true);
+        ok &= CheckBool("tmux.reconnect.manual",
+                        reconnect_worker->RequestReconnect(&error), true);
+        ok &= CheckBool("tmux.reconnect.running",
+                        WaitForState(*reconnect_worker,
+                                     SessionState::kRunning, 5000),
+                        true);
+        ok &= CheckBool("tmux.reconnect.no_old_result",
+                        reconnect_worker->TakeTmuxStateResult(&stale), false);
+        reconnect_state->SetTmuxExecResponse("%6\tbash\t/new\t0\t0\n");
+        request_id = 0;
+        ok &= CheckBool("tmux.reconnect.after.post",
+                        reconnect_worker->PostTmuxStateRequest(&request_id,
+                                                               &error),
+                        true);
+        result = WaitForTmuxStateResult(*reconnect_worker, request_id);
+        ok &= CheckBool("tmux.reconnect.after.ok", result.ok, true);
+        ok &= CheckString("tmux.reconnect.after.pane", result.pane_id, "%6");
+        ok &= CheckInt("tmux.reconnect.exec_calls",
+                       reconnect_state->TmuxExecCalls(), 2);
+        reconnect_worker->RequestStop();
+        (void)reconnect_worker->WaitForStopped(kWaitMs);
+    } else {
+        ok &= CheckBool("tmux.reconnect.start", false, true);
+    }
     return ok;
 }
 
@@ -5809,6 +6443,8 @@ int main()
     ok &= TestScrollView();
     ok &= TestSearchAndReveal();
     ok &= TestRemoteHistory();
+    ok &= TestTmuxStateParser();
+    ok &= TestTmuxStateProbe();
     ok &= TestCdDirectoryPrediction();
     ok &= TestCdDirectoryCacheAndCleanup();
     ok &= TestScrollAltScreen();

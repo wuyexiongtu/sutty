@@ -3,6 +3,7 @@ add_library(sutty_session STATIC
     session_types.cpp
     session_worker.cpp
     remote_history_query.cpp
+    tmux_probe.cpp
 )
 
 add_library(sutty::session ALIAS sutty_session)

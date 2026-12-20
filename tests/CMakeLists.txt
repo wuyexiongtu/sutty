@@ -153,6 +153,22 @@ set_tests_properties(sutty_cd_path_prediction PROPERTIES
     FAIL_REGULAR_EXPRESSION "FAIL |exit=1"
 )
 
+add_executable(sutty_tmux_compat_test
+    tmux_compat_test.cpp
+)
+target_link_libraries(sutty_tmux_compat_test PRIVATE sutty_app)
+sutty_apply_win7_defaults(sutty_tmux_compat_test)
+sutty_set_subsystem(sutty_tmux_compat_test CONSOLE)
+add_test(
+    NAME sutty_tmux_compat
+    COMMAND $<TARGET_FILE:sutty_tmux_compat_test>
+)
+set_tests_properties(sutty_tmux_compat PROPERTIES
+    TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "tmux_compat .* exit=0"
+    FAIL_REGULAR_EXPRESSION "FAIL |exit=1"
+)
+
 add_executable(sutty_app_window_history_test
     app_window_history_test.cpp
 )
@@ -168,6 +184,24 @@ add_test(
 set_tests_properties(sutty_app_window_history PROPERTIES
     TIMEOUT 30
     PASS_REGULAR_EXPRESSION "app_window_history .* exit=0"
+    FAIL_REGULAR_EXPRESSION "FAIL |exit=1"
+)
+
+add_executable(sutty_app_window_tmux_compat_test
+    app_window_tmux_compat_test.cpp
+)
+target_link_libraries(sutty_app_window_tmux_compat_test PRIVATE sutty_app)
+target_compile_definitions(sutty_app_window_tmux_compat_test PRIVATE SUTTY_D2D_TEST_HOOKS)
+sutty_apply_win7_defaults(sutty_app_window_tmux_compat_test)
+sutty_set_subsystem(sutty_app_window_tmux_compat_test CONSOLE)
+
+add_test(
+    NAME sutty_app_window_tmux_compat
+    COMMAND $<TARGET_FILE:sutty_gui_test_launcher> $<TARGET_FILE:sutty_app_window_tmux_compat_test>
+)
+set_tests_properties(sutty_app_window_tmux_compat PROPERTIES
+    TIMEOUT 30
+    PASS_REGULAR_EXPRESSION "app_window_tmux_compat .* exit=0"
     FAIL_REGULAR_EXPRESSION "FAIL |exit=1"
 )
 
@@ -205,6 +239,25 @@ add_test(
 set_tests_properties(sutty_app_window_cd_prediction_real_acceptance PROPERTIES
     TIMEOUT 120
     PASS_REGULAR_EXPRESSION "cd_real_acceptance .* exit=0"
+    FAIL_REGULAR_EXPRESSION "FAIL "
+    SKIP_RETURN_CODE 77
+)
+
+add_executable(sutty_app_window_tmux_real_acceptance_test
+    app_window_tmux_real_acceptance_test.cpp
+)
+target_link_libraries(sutty_app_window_tmux_real_acceptance_test PRIVATE sutty_app)
+target_compile_definitions(sutty_app_window_tmux_real_acceptance_test PRIVATE SUTTY_D2D_TEST_HOOKS)
+sutty_apply_win7_defaults(sutty_app_window_tmux_real_acceptance_test)
+sutty_set_subsystem(sutty_app_window_tmux_real_acceptance_test CONSOLE)
+
+add_test(
+    NAME sutty_app_window_tmux_real_acceptance
+    COMMAND $<TARGET_FILE:sutty_gui_test_launcher> $<TARGET_FILE:sutty_app_window_tmux_real_acceptance_test>
+)
+set_tests_properties(sutty_app_window_tmux_real_acceptance PROPERTIES
+    TIMEOUT 120
+    PASS_REGULAR_EXPRESSION "tmux_real_acceptance .* exit=0"
     FAIL_REGULAR_EXPRESSION "FAIL "
     SKIP_RETURN_CODE 77
 )
@@ -1773,6 +1826,14 @@ if(WIN32)
         )
 
         add_test(
+            NAME sutty_pe_app_window_tmux_real_acceptance
+            COMMAND "${SUTTY_POWERSHELL_EXECUTABLE}"
+                -NoProfile -ExecutionPolicy Bypass -File "${SUTTY_PE_CHECK_SCRIPT}"
+                -Exe "$<TARGET_FILE:sutty_app_window_tmux_real_acceptance_test>"
+                -AllowedImports "KERNEL32.dll,USER32.dll,GDI32.dll,D2D1.dll,DWRITE.dll,CRYPT32.dll,bcrypt.dll,WS2_32.dll,ADVAPI32.dll,IMM32.dll"
+        )
+
+        add_test(
             NAME sutty_manifest_contract
             COMMAND "${SUTTY_POWERSHELL_EXECUTABLE}"
                 -NoProfile -ExecutionPolicy Bypass -File "${SUTTY_MANIFEST_CHECK_SCRIPT}"
@@ -1799,6 +1860,7 @@ if(WIN32)
             sutty_pe_app_window_real_session
             sutty_pe_app_window_multi_session
             sutty_pe_app_window_shortcut
+            sutty_pe_app_window_tmux_real_acceptance
             sutty_manifest_contract
             sutty_manifest_validation
             PROPERTIES TIMEOUT 60
@@ -1826,6 +1888,8 @@ set(SUTTY_GUI_TEST_TARGETS
     sutty_app_window_history_test
     sutty_app_window_history_real_acceptance_test
     sutty_app_window_cd_prediction_real_acceptance_test
+    sutty_app_window_tmux_compat_test
+    sutty_app_window_tmux_real_acceptance_test
     sutty_app_window_pane_connect_test
     sutty_app_window_pane_real_acceptance_test
     sutty_host_key_dialog_test

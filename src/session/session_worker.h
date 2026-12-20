@@ -20,6 +20,8 @@ enum class SessionNotification : std::uint8_t {
     kHistoryReady,
     // a CdDirectoryResult is waiting in TakeCdDirectoryResult.
     kCdDirectoryReady,
+    // a TmuxStateResult is waiting in TakeTmuxStateResult().
+    kTmuxStateReady,
 };
 
 // UI-side callback. Implementations run on the worker thread and must only
@@ -279,6 +281,36 @@ public:
     // Takes the newest cd directory result and clears the slot. Returns false
     // when no result is pending. Safe to call from the UI thread.
     virtual bool TakeCdDirectoryResult(CdDirectoryResult* out) noexcept {
+        (void)out;
+        return false;
+    }
+
+    // queues a latest-wins read-only tmux state probe on its own slot,
+    // separate from remote history and cd directory requests. Only kRunning
+    // accepts the request; starting/reconnecting/disconnected return kBusy,
+    // stopping/closed/failed return kStopped, idle returns kNotInitialized,
+    // and a null request_id returns kInvalidArgument. On success request_id is
+    // assigned and the result is later published through kTmuxStateReady and
+    // TakeTmuxStateResult(). The probe yields to pending history/cd queries,
+    // uses kTmuxProbeTimeoutMs and kTmuxProbeMaxBytes, never touches the
+    // interactive shell, and failures are non-fatal. Defaults to unsupported
+    // so lightweight test doubles remain source-compatible.
+    virtual bool PostTmuxStateRequest(std::uint64_t* request_id,
+                                      SessionError* error = nullptr) {
+        if (request_id != nullptr) {
+            *request_id = 0;
+        }
+        if (error != nullptr) {
+            error->Clear();
+            error->code = SessionErrorCode::kStopped;
+            error->detail = L"tmux state probe is not supported";
+        }
+        return false;
+    }
+
+    // Takes the newest tmux state result and clears the slot. Returns false
+    // when no result is pending. Safe to call from the UI thread.
+    virtual bool TakeTmuxStateResult(TmuxStateResult* out) noexcept {
         (void)out;
         return false;
     }

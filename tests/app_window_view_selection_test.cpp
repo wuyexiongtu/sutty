@@ -4137,8 +4137,8 @@ int main() {
         split_right_text.find(L"Ctrl+Shift+D") != std::wstring::npos &&
         split_down_text.find(L"Ctrl+Shift+E") != std::wstring::npos &&
         close_pane_text.find(L"Ctrl+Shift+W") != std::wstring::npos &&
-        about_text.find(L'\t') == std::wstring::npos &&
-        find_text.find(L'\t') == std::wstring::npos;
+        find_text.find(L"Ctrl+F") != std::wstring::npos &&
+        about_text.find(L'\t') == std::wstring::npos;
 
     const std::vector<ACCEL> accelerators =
         ReadAccelerators(window.accelerator_for_testing());

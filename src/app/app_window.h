@@ -858,6 +858,42 @@ public:
         Session().modifiers_forced = false;
         Session().alt_forced = false;
     }
+    // deterministic tmux mode/probe observation seams.
+    bool tmux_compat_enabled_for_pane_for_testing(
+        std::uint32_t pane_id) const noexcept;
+    bool tmux_probe_has_result_for_pane_for_testing(
+        std::uint32_t pane_id) const noexcept;
+    std::string tmux_probe_pane_id_for_pane_for_testing(
+        std::uint32_t pane_id) const;
+    bool tmux_probe_timer_active_for_testing() const noexcept {
+        return tmux_probe_timer_active_;
+    }
+    bool tmux_submit_probe_timer_active_for_testing() const noexcept {
+        return tmux_submit_probe_timer_active_;
+    }
+    void FireTmuxSubmitProbeTimerForTesting() noexcept {
+        OnTmuxSubmitProbeTimerFired();
+    }
+    bool tmux_shell_assist_allowed_for_testing() const noexcept;
+    bool tmux_auto_detect_hint_for_pane_for_testing(
+        std::uint32_t pane_id) const noexcept;
+    bool tmux_auto_detect_pending_for_pane_for_testing(
+        std::uint32_t pane_id) const noexcept;
+    bool tmux_compat_menu_enabled_for_testing() const noexcept {
+        return MenuCommandEnabled(CommandId::kSessionTmuxCompat);
+    }
+    bool tmux_compat_menu_checked_for_testing() const noexcept {
+        return TmuxCompatCheckedForFocusedPane();
+    }
+    void PollTmuxProbeForTesting() noexcept { PollTmuxProbe(hwnd_); }
+    void SetTmuxProbeClockForTesting(ULONGLONG now_ms) noexcept {
+        tmux_clock_forced_ = true;
+        tmux_clock_ms_ = now_ms;
+    }
+    void ClearTmuxProbeClockForTesting() noexcept {
+        tmux_clock_forced_ = false;
+        tmux_clock_ms_ = 0;
+    }
 #endif
 
 private:
@@ -977,6 +1013,28 @@ private:
     void SyncHistoryPopupForPane(SessionTab* pane) noexcept;
     void TrackSessionHistoryText(SessionTab* pane,
                                  std::wstring_view text) noexcept;
+    // per-pane tmux compatibility mode, read-only probe scheduling
+    // and the frozen allow_shell_assist gate.
+    ULONGLONG TmuxProbeNowMs() const noexcept;
+    bool TmuxProbeEligibleForPane(const SessionTab& pane) const noexcept;
+    bool TmuxAutoDetectEligibleForPane(const SessionTab& pane) const noexcept;
+    void StartTmuxAutoDetectForFocusedPane() noexcept;
+    bool TmuxShellAssistAllowedForPane(
+        const SessionTab& pane) const noexcept;
+    void ClearTmuxProbeStateForPane(SessionTab* pane) noexcept;
+    void StopTmuxProbeTimer(HWND hwnd) noexcept;
+    void StopTmuxSubmitProbeTimer() noexcept;
+    void ScheduleTmuxSubmitProbeForPane(SessionTab* pane) noexcept;
+    void OnTmuxSubmitProbeTimerFired() noexcept;
+    void InvalidateTmuxShellAssistForPane(SessionTab* pane) noexcept;
+    void RequestTmuxStateProbeForFocusedPane() noexcept;
+    void RefreshTmuxProbeScheduling(HWND hwnd, bool probe_now) noexcept;
+    void PollTmuxProbe(HWND hwnd) noexcept;
+    void HandleTmuxStateReadyForPane(SessionTab* pane) noexcept;
+    bool CanToggleTmuxCompatForFocusedPane() const noexcept;
+    void ToggleTmuxCompatForFocusedPane(HWND hwnd) noexcept;
+    void AppendTmuxCompatStatus(wchar_t* buffer, std::size_t size) const noexcept;
+    bool TmuxCompatCheckedForFocusedPane() const noexcept;
     // Remote shell history: loaded once when a pane enters kRunning and again
     // after every reconnect; a failed or unsupported query silently degrades
     // to the current-session history.
@@ -1163,6 +1221,10 @@ private:
     void ClearEditStatus() noexcept;
     void RefreshSelectionMenuState() noexcept;
     bool SelectionAllowed() const noexcept;
+    // raw grid hit-testing is shared by selection and tmux shell
+    // cursor positioning; SelectionAllowed stays the selection-only gate.
+    bool HitTestGridCellRaw(int x, int y, bool clamp_to_grid,
+                            terminal::TextPoint* point) const noexcept;
     bool HitTestGridCell(int x, int y, bool clamp_to_grid,
                          terminal::TextPoint* point) const noexcept;
     bool ShiftPressed() const noexcept;
@@ -1666,6 +1728,12 @@ private:
     std::uint32_t tab_context_target_for_testing_ = 0;
     unsigned tab_context_open_count_for_testing_ = 0;
     bool tab_context_new_enabled_for_testing_ = true;
+    // One window-owned timer polls the focused pane's tmux probe.
+    // The clock override is test-only (forced flag distinguishes 0 ms).
+    bool tmux_probe_timer_active_ = false;
+    bool tmux_submit_probe_timer_active_ = false;
+    bool tmux_clock_forced_ = false;
+    ULONGLONG tmux_clock_ms_ = 0;
     // one integer scroll cursor shared by D2D, GDI and hit-test.
     // Remainders preserve high-resolution wheel deltas instead of rounding
     // every partial notch to a tab move.

@@ -113,6 +113,33 @@ int main() {
     ok = Contains(help, L"Ctrl+Shift+W", "help_close_pane") && ok;
     ok = Contains(help, L"2 列 × 2 行", "help_grid_limit") && ok;
     ok = Contains(help, L"每个分屏窗格计一个会话", "help_pane_count") && ok;
+    ok = Contains(help, L"\r\ntmux 兼容模式\r\n", "help_tmux_section") && ok;
+    ok = Contains(help, L"会话 > tmux 兼容模式", "help_tmux_menu") && ok;
+    ok = Contains(help, L"默认关闭、每窗格独立、不持久化",
+                  "help_tmux_per_pane") && ok;
+    ok = Contains(help, L"重连保留开关并重新探测",
+                  "help_tmux_reconnect") && ok;
+    ok = Contains(help, L"进入备用屏且开关关闭时只读自动探测一次",
+                  "help_tmux_auto_detect") && ok;
+    ok = Contains(help, L"不自动开启，也不改变键鼠/历史行为",
+                  "help_tmux_auto_detect_no_auto_enable") && ok;
+    ok = Contains(help, L"默认 tmux socket、唯一客户端、活动 pane 为受支持 shell",
+                  "help_tmux_gate") && ok;
+    ok = Contains(help, L"探针只读，失败或过期自动关闭",
+                  "help_tmux_probe") && ok;
+    ok = Contains(help, L"待命/探测中/已就绪/不可用",
+                  "help_tmux_status") && ok;
+    ok = Contains(help, L"历史筛选/空行 ↑ 召回", "help_tmux_assist") && ok;
+    ok = Contains(help, L"探针当前目录优先", "help_tmux_cwd") && ok;
+    ok = Contains(help, L"mouse off 的单行/软折行命令行左键定位光标",
+                  "help_tmux_mouse_off") && ok;
+    ok = Contains(help, L"mouse on 时点击仍交给 tmux",
+                  "help_tmux_mouse_on") && ok;
+    ok = Contains(help, L"备用屏不支持本地拖选/复制",
+                  "help_tmux_no_selection") && ok;
+    ok = Contains(help, L"不支持 -L/-S 自定义 socket、嵌套 tmux、copy-mode 搜索/滚动接入",
+                  "help_tmux_excluded") && ok;
+    ok = Contains(help, L"不修改 tmux 配置", "help_tmux_no_config") && ok;
     ok = Contains(help, L"连接链（连接对话框）", "help_chain_section") && ok;
     ok = Contains(help, L"目标固定为链尾", "help_chain_tail") && ok;
     ok = Contains(help, L"最多 4 个 SSH 跳板、4 个代理、8 个链路节点",

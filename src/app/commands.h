@@ -22,6 +22,7 @@ enum class CommandId : unsigned int {
     kSessionSplitRight = 1013,
     kSessionSplitDown = 1014,
     kSessionClosePane = 1015,
+    kSessionTmuxCompat = 1016,
 };
 
 struct ShortcutSpec {
@@ -56,7 +57,8 @@ inline constexpr CommandSpec kEditCommands[] = {
      {L"Ctrl+Shift+C", FCONTROL | FSHIFT, 'C', 0, true}},
     {CommandId::kEditPaste, L"粘贴",
      {L"Ctrl+Shift+V", FCONTROL | FSHIFT, 'V', 0, true}},
-    {CommandId::kEditFind, L"查找"},
+    {CommandId::kEditFind, L"查找",
+     {L"Ctrl+F", FCONTROL, 'F', 0, false}},
 };
 
 inline constexpr CommandSpec kViewCommands[] = {
@@ -70,6 +72,7 @@ inline constexpr CommandSpec kViewCommands[] = {
 inline constexpr CommandSpec kSessionCommands[] = {
     {CommandId::kSessionReconnect, L"重新连接"},
     {CommandId::kSessionDisconnect, L"断开连接"},
+    {CommandId::kSessionTmuxCompat, L"tmux 兼容模式"},
     {CommandId::kSessionSplitRight, L"向右分屏",
      {L"Ctrl+Shift+D", FCONTROL | FSHIFT, 'D', 0, true}, true},
     {CommandId::kSessionSplitDown, L"向下分屏",
@@ -94,6 +97,7 @@ inline constexpr MenuSpec kMenus[] = {
 
 inline constexpr std::size_t kMenuCount = sizeof(kMenus) / sizeof(kMenus[0]);
 
+const CommandSpec* FindCommandSpec(CommandId command) noexcept;
 bool IsCommandEnabled(CommandId command) noexcept;
 
 }  // namespace sutty

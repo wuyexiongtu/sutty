@@ -75,7 +75,7 @@ bool CheckMenus() {
     bool ok = true;
     ok &= CheckInt("menus", static_cast<int>(sutty::kMenuCount), 5);
 
-    const int expected_counts[] = {2, 3, 3, 5, 2};
+    const int expected_counts[] = {2, 3, 3, 6, 2};
     const wchar_t* expected_labels[] = {L"文件", L"编辑", L"视图", L"会话", L"帮助"};
     std::vector<sutty::CommandId> seen;
     int total = 0;
@@ -136,7 +136,7 @@ bool CheckMenus() {
         }
     }
 
-    ok &= CheckInt("commands_total", total, 15);
+    ok &= CheckInt("commands_total", total, 16);
     ok &= CheckInt("enabled_total", enabled_total, 6);
     return ok;
 }

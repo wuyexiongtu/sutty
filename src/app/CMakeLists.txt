@@ -9,6 +9,8 @@ add_library(sutty_app STATIC
     command_history.h
     cd_path_prediction.cpp
     cd_path_prediction.h
+    tmux_compat.cpp
+    tmux_compat.h
     remote_history.cpp
     remote_history.h
     commands.cpp

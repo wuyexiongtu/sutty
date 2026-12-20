@@ -5,6 +5,7 @@
 #include "loopback_bridge.h"
 #include "remote_history_query.h"
 #include "session_worker_internal.h"
+#include "tmux_probe.h"
 #include "screen_model.h"
 #include "session_factory.h"
 #include "sutty/diagnostics.h"
@@ -642,6 +643,7 @@ public:
                 history_result_valid_ = false;
                 history_notify_pending_ = false;
                 ClearCdPredictionLocked();
+                ClearTmuxStateLocked();
                 reveal_pending_ = false;
                 reveal_request_id_ = 0;
                 reveal_line_id_ = 0;
@@ -684,6 +686,7 @@ public:
             history_result_valid_ = false;
             history_notify_pending_ = false;
             ClearCdPredictionLocked();
+            ClearTmuxStateLocked();
             reveal_pending_ = false;
             reveal_request_id_ = 0;
             reveal_line_id_ = 0;
@@ -1289,6 +1292,68 @@ public:
         return true;
     }
 
+    bool PostTmuxStateRequest(std::uint64_t* request_id,
+                              SessionError* error) override {
+        ClearError(error);
+        if (request_id == nullptr) {
+            return Fail(error, SessionErrorCode::kInvalidArgument,
+                        L"tmux state request id output is null");
+        }
+        *request_id = 0;
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        switch (status_.state) {
+            case SessionState::kIdle:
+                return Fail(error, SessionErrorCode::kNotInitialized,
+                            L"worker has not been started");
+            case SessionState::kStarting:
+            case SessionState::kReconnecting:
+            case SessionState::kDisconnected:
+                return Fail(error, SessionErrorCode::kBusy,
+                            L"worker is not running");
+            case SessionState::kStopping:
+            case SessionState::kClosed:
+            case SessionState::kFailed:
+                return Fail(error, SessionErrorCode::kStopped,
+                            L"worker is stopping or stopped");
+            case SessionState::kRunning:
+                break;
+        }
+
+        ++next_tmux_request_id_;
+        if (next_tmux_request_id_ == 0) {
+            ++next_tmux_request_id_;
+        }
+        pending_tmux_request_id_ = next_tmux_request_id_;
+        // Latest-wins: a newer request discards any unconsumed older result.
+        tmux_result_ = TmuxStateResult{};
+        tmux_result_valid_ = false;
+        tmux_notify_pending_ = false;
+        *request_id = next_tmux_request_id_;
+        cv_.notify_all();
+        return true;
+    }
+
+    bool TakeTmuxStateResult(TmuxStateResult* out) noexcept override {
+        if (out == nullptr) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!tmux_result_valid_) {
+            return false;
+        }
+        try {
+            *out = std::move(tmux_result_);
+        } catch (...) {
+            tmux_result_valid_ = false;
+            tmux_notify_pending_ = false;
+            return false;
+        }
+        tmux_result_valid_ = false;
+        tmux_notify_pending_ = false;
+        return true;
+    }
+
     bool TakeRevealResult(RevealResult* out) noexcept override {
         if (out == nullptr) {
             return false;
@@ -1846,6 +1911,7 @@ private:
             history_result_valid_ = false;
             history_notify_pending_ = false;
             ClearCdPredictionLocked();
+            ClearTmuxStateLocked();
         }
         EmitReconnectEvent(diag::Event::kSessionReconnectExhausted,
                            detail::kReconnectMaxAttempts);
@@ -2867,6 +2933,7 @@ private:
         history_result_valid_ = false;
         history_notify_pending_ = false;
         ClearCdPredictionLocked();
+        ClearTmuxStateLocked();
         return cleared;
     }
 
@@ -3110,6 +3177,13 @@ private:
         }
     }
 
+    void ClearTmuxStateLocked() noexcept {
+        pending_tmux_request_id_ = 0;
+        tmux_result_ = TmuxStateResult{};
+        tmux_result_valid_ = false;
+        tmux_notify_pending_ = false;
+    }
+
     bool LookupCdCacheLocked(const PendingCdDirectoryRequest& request,
                              std::chrono::steady_clock::time_point now,
                              CdDirectoryResult* out) {
@@ -3310,6 +3384,109 @@ private:
             return;
         }
         PublishCdDirectoryResult(std::move(result), true);
+    }
+
+    bool PublishTmuxStateResult(TmuxStateResult result,
+                                bool require_running_latest) noexcept {
+        try {
+            bool notify = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (stop_requested_ || IsTerminal(status_.state)) {
+                    return false;
+                }
+                if (require_running_latest &&
+                    (status_.state != SessionState::kRunning ||
+                     pending_tmux_request_id_ != 0)) {
+                    return false;
+                }
+                tmux_result_ = std::move(result);
+                tmux_result_valid_ = true;
+                if (!tmux_notify_pending_) {
+                    tmux_notify_pending_ = true;
+                    notify = true;
+                }
+            }
+            if (notify && !Notify(SessionNotification::kTmuxStateReady)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                tmux_notify_pending_ = false;
+            }
+            return true;
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            tmux_result_valid_ = false;
+            tmux_notify_pending_ = false;
+            return false;
+        }
+    }
+
+    void ProcessTmuxState() noexcept {
+        std::uint64_t request_id = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (pending_tmux_request_id_ == 0 || stop_requested_ ||
+                status_.state != SessionState::kRunning ||
+                pending_history_request_id_ != 0 ||
+                pending_cd_request_ != nullptr) {
+                return;
+            }
+            request_id = pending_tmux_request_id_;
+            pending_tmux_request_id_ = 0;
+        }
+
+        TmuxStateResult result;
+        result.request_id = request_id;
+        try {
+            if (!ssh_) {
+                result.ok = false;
+                result.error.code = SessionErrorCode::kNotInitialized;
+                result.error.detail = L"SSH session is not available";
+            } else {
+                const std::string command = BuildTmuxStateQueryCommand();
+                std::string output;
+                bool ssh_truncated = false;
+                int exit_status = 0;
+                ssh::SshError ssh_error;
+                const bool executed = ssh_->ExecuteReadOnlyCommand(
+                    command, kTmuxProbeMaxBytes, kTmuxProbeTimeoutMs, &output,
+                    &ssh_truncated, &exit_status, &ssh_error);
+                if (!executed) {
+                    result.ok = false;
+                    result.error = SshSessionError(
+                        SessionErrorCode::kSshFailure,
+                        L"tmux state probe failed", ssh_error);
+                } else if (exit_status != 0) {
+                    result.ok = false;
+                    result.error.code = SessionErrorCode::kSshFailure;
+                    result.error.detail = L"tmux state probe failed";
+                } else if (ssh_truncated ||
+                           output.size() > kTmuxProbeMaxBytes) {
+                    result.ok = false;
+                    result.error.code = SessionErrorCode::kInvalidArgument;
+                    result.error.detail =
+                        L"tmux state response was too large";
+                } else if (!ParseTmuxStateOutput(output, &result)) {
+                    result.ok = false;
+                    result.error.code = SessionErrorCode::kInvalidArgument;
+                    result.error.detail =
+                        L"tmux state response was malformed";
+                } else {
+                    result.ok = true;
+                    result.error.Clear();
+                }
+            }
+        } catch (...) {
+            result = TmuxStateResult{};
+            result.request_id = request_id;
+            result.ok = false;
+            try {
+                result.error.code = SessionErrorCode::kAllocationFailure;
+                result.error.detail = L"tmux state probe failed";
+            } catch (...) {
+                result.error.Clear();
+            }
+        }
+        PublishTmuxStateResult(std::move(result), true);
     }
 
     void ProcessSearch() {
@@ -3530,6 +3707,32 @@ private:
             }
 
             std::string bytes = std::move(command.bytes);
+            if (command.kind == InputKind::kBytes && !bytes.empty()) {
+                // Coalesce byte input already queued in this cycle so fast
+                // successive fragments (for example history recall followed
+                // immediately by Ctrl+C) leave as one SSH channel write.
+                constexpr std::size_t kCoalesceMaxBytes = 4096;
+                while (bytes.size() < kCoalesceMaxBytes) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (input_queue_.empty()) {
+                        break;
+                    }
+                    const InputCommand& next = input_queue_.front();
+                    if (next.kind != InputKind::kBytes || next.bytes.empty() ||
+                        bytes.size() + next.bytes.size() > kCoalesceMaxBytes) {
+                        break;
+                    }
+                    try {
+                        bytes.append(next.bytes);
+                    } catch (...) {
+                        error->code = SessionErrorCode::kAllocationFailure;
+                        error->detail = L"coalesced input allocation failed";
+                        return false;
+                    }
+                    input_queue_bytes_ -= next.bytes.size();
+                    input_queue_.pop_front();
+                }
+            }
             if (command.kind == InputKind::kKey ||
                 command.kind == InputKind::kMouse) {
                 terminal::TerminalError terminal_error;
@@ -4014,6 +4217,12 @@ private:
                 *final_state = SessionState::kClosed;
                 return;
             }
+            ProcessTmuxState();
+            if (StopRequested()) {
+                *end_reason = SessionEndReason::kUserStop;
+                *final_state = SessionState::kClosed;
+                return;
+            }
 
             if (!ProcessRevealLine(final_error)) {
                 fail_end();
@@ -4185,6 +4394,7 @@ private:
             history_result_valid_ = false;
             history_notify_pending_ = false;
             ClearCdPredictionLocked();
+            ClearTmuxStateLocked();
             reveal_pending_ = false;
             reveal_request_id_ = 0;
             reveal_line_id_ = 0;
@@ -4302,6 +4512,11 @@ private:
     bool cd_notify_pending_ = false;
     std::vector<CdDirectoryCacheEntry> cd_cache_;
     std::uint64_t cd_cache_use_counter_ = 0;
+    std::uint64_t pending_tmux_request_id_ = 0;
+    std::uint64_t next_tmux_request_id_ = 0;
+    TmuxStateResult tmux_result_;
+    bool tmux_result_valid_ = false;
+    bool tmux_notify_pending_ = false;
     bool reveal_pending_ = false;
     std::uint64_t reveal_request_id_ = 0;
     std::uint64_t next_reveal_request_id_ = 0;

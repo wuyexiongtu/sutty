@@ -67,6 +67,17 @@ inline constexpr std::size_t kCdPredictionMaxOutputBytes = 64u * 1024u;
 inline constexpr std::size_t kCdPredictionMaxEntries = 200u;
 inline constexpr std::size_t kCdPredictionMaxCacheEntries = 16u;
 
+// tmux compatibility probe. The read-only query runs through the
+// independent exec channel at most once per pending request and accepts only
+// one attached tmux client with a five-field single-line response. The
+// interval, freshness and submit-delay values are consumed by the app layer;
+// timeout and output bytes bound the worker-side exec.
+inline constexpr std::uint32_t kTmuxProbeIntervalMs = 500;
+inline constexpr std::uint32_t kTmuxProbeTimeoutMs = 1000;
+inline constexpr std::uint32_t kTmuxProbeFreshMs = 1600;
+inline constexpr std::uint32_t kTmuxSubmitProbeDelayMs = 200;
+inline constexpr std::size_t kTmuxProbeMaxBytes = 8192u;
+
 // First stderr/stdout line contract for the read-only history exec query:
 //   sutty-history-v1:<bash|zsh|fish|unsupported>\n
 // followed by the raw history file bytes (possibly empty). A valid header is
@@ -238,6 +249,24 @@ struct CdDirectoryResult {
     // True when stdout was capped by kCdPredictionMaxOutputBytes.
     bool truncated = false;
     std::string raw;
+    SessionError error;
+};
+
+// asynchronous result of PostTmuxStateRequest(). ok=true means the
+// fixed read-only probe observed exactly one attached tmux client and parses
+// its active pane state; client_count is then 1. ok=false is a fail-closed
+// probe failure (exec error, non-zero status, empty/multi-client, truncation
+// or malformed output) and is non-fatal to the interactive session. The app
+// layer owns path normalization and the shell allowlist.
+struct TmuxStateResult {
+    std::uint64_t request_id = 0;
+    bool ok = false;
+    std::uint8_t client_count = 0;
+    std::string pane_id;
+    std::string pane_current_command;
+    std::string pane_current_path;
+    bool pane_in_mode = false;
+    bool pane_dead = false;
     SessionError error;
 };
 
