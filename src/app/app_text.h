@@ -29,7 +29,7 @@ struct OsVersionInfo {
 // GetVersionEx report 6.2 on a manifested Windows 10.
 OsVersionInfo QueryOsVersion();
 
-// "sutty SSH 终端\r\n版本 0.1.0 (x64)\r\n\r\n<notices>"
+// "sutty SSH 终端\r\n版本 0.1.1 (x64)\r\n\r\n<notices>"
 std::wstring BuildAboutBody();
 
 // Four fixed lines. Callers pass the dialog DPI; the OS block is injectable so

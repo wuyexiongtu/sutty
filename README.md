@@ -4,7 +4,7 @@ sutty 是一个面向 **Windows 7 SP1 x64** 及受限内网环境的原生 SSH �
 
 ## 下载与运行
 
-- **下载**：从仓库 Releases 页面获取最新构建。
+- **下载**：从仓库 Releases 页面获取最新构建（当前版本 `0.1.1`）。
 - **运行**：直接运行 `sutty.exe`，无需安装，无需管理员权限。
 - **系统要求**：仅提供 x64 便携版；Windows 7 SP1 x64 已在虚拟机验证（物理 Win7 实机未验证），Windows 10/11 x64 已验证；Windows 8/8.1 未验证；不支持 32 位 Windows 7 或非 SP1 的 Windows 7。
 - **依赖**：静态 CRT、单 exe，不依赖 VC++ 运行库或 KB2670838；仍使用 Windows 自带系统 DLL（如 D2D1、DWrite、IMM32 等）。干净的 Win7 SP1 x64 虚拟机已验证可直接运行。
@@ -98,7 +98,7 @@ sutty 最初的三个核心交互诉求：
 ## 文档与许可证
 
 - 用户指南：[`docs/user-guide.md`](docs/user-guide.md)
-- 发布说明：[`docs/release-notes-0.1.0.md`](docs/release-notes-0.1.0.md)
+- 发布说明：[`docs/release-notes-0.1.1.md`](docs/release-notes-0.1.1.md)
 - 文档索引：[`docs/README.md`](docs/README.md)
 - 第三方依赖及许可证：[`docs/third-party.md`](docs/third-party.md)
 - 构建与测试入口：[`scripts/ci.ps1`](scripts/ci.ps1)
