@@ -237,7 +237,9 @@ bool CreateSizedWindow(sutty::AppWindow& window, HWND* hwnd_out) {
     HWND hwnd = window.hwnd();
     RECT window_rect{0, 0, 960, 640};
     AdjustWindowRectEx(&window_rect, WS_OVERLAPPEDWINDOW, TRUE, 0);
-    SetWindowPos(hwnd, nullptr, 100, 100,
+    // Keep the whole client area on-screen; a smaller hosted desktop clips
+    // the right/bottom edges and leaves them unpainted in captures.
+    SetWindowPos(hwnd, nullptr, 0, 0,
                  window_rect.right - window_rect.left,
                  window_rect.bottom - window_rect.top,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
