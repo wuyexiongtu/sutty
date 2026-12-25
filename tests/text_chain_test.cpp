@@ -446,7 +446,7 @@ bool CheckDefaultIgnorableClusters() {
     sutty::render::TextChain chain;
     bool ok = CheckBool("ignorable.init", chain.Initialize(), true);
 
-    // ZWJ and other default ignorables have no standalone glyph in
+    // AUD-37: ZWJ and other default ignorables have no standalone glyph in
     // Consolas; DWrite still shapes the base character, so the cluster must
     // not degrade to tofu.
     sutty::render::ShapedCluster zwj;
@@ -495,7 +495,7 @@ bool CheckMixedScriptClusters() {
         return true;
     }
 
-    // Arabic two-beh shaping differs between contextual and isolated
+    // AUD-66: Arabic two-beh shaping differs between contextual and isolated
     // forms. A mixed Latin + Arabic cluster must shape the Arabic run with its
     // own script so its glyphs match shaping that run alone.
     const std::wstring arabic = L"\u0628\u0628";

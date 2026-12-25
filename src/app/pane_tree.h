@@ -6,7 +6,7 @@
 
 namespace sutty {
 
-// pure split-pane model for one tab. Each leaf identifies an
+// P4-07 P1-1: pure split-pane model for one tab. Each leaf identifies an
 // independent session pane; internal nodes split their area into two children.
 // This model carries no HWND/worker state so layout, focus and lifecycle rules
 // can be verified deterministically.
@@ -24,6 +24,8 @@ inline constexpr std::size_t kMaxPanesPerTab = 4;
 inline constexpr int kMaxPaneColumnsPerTab = 2;
 inline constexpr int kMaxPaneRowsPerTab = 2;
 inline constexpr int kDefaultSplitRatioPermille = 500;
+inline constexpr int kMinSplitRatioPermille = 50;
+inline constexpr int kMaxSplitRatioPermille = 950;
 
 SplitAxis SplitAxisForDirection(SplitDirection direction) noexcept;
 
@@ -59,7 +61,7 @@ public:
     const PaneNode* root() const noexcept { return root_.get(); }
 
     bool Contains(std::uint32_t pane_id) const noexcept;
-    // layout constraint: every horizontal band holds at most two panes
+    // P4-1 layout constraint: every horizontal band holds at most two panes
     // and every vertical band holds at most two panes (2x2 quadrants max).
     // Directional checks reject splitting a pane when it would create a third
     // column or a third row; the no-argument overload reports whether either
@@ -77,6 +79,13 @@ public:
     // layout would exceed two columns or two rows, or new_pane_id is
     // zero/duplicate. On failure the tree is unchanged.
     bool Split(SplitAxis axis, std::uint32_t new_pane_id);
+
+    // RC-06-6b: updates the split ratio of the internal node addressed by a
+    // root-relative path (bit 0 = first, bit 1 = second, depth bits total).
+    // The ratio is clamped to [kMinSplitRatioPermille, kMaxSplitRatioPermille].
+    // Fails for invalid paths, out-of-range depths or leaf targets.
+    bool SetSplitRatio(std::uint32_t path_bits, unsigned depth,
+                       int ratio_permille) noexcept;
 
     // Closes the focused leaf and promotes its sibling subtree in place. The
     // new focus is the sibling subtree's last-focused leaf (or its first

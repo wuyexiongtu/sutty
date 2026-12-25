@@ -1,4 +1,4 @@
-// Win7-safe shortcut contract. This test deliberately does not capture
+// P2-08b: Win7-safe shortcut contract. This test deliberately does not capture
 // D2D text pixels, so it can run where PrintWindow cannot read the composition.
 #include "app_window.h"
 
@@ -117,27 +117,37 @@ int main() {
                  L"Ctrl+Shift+E") &&
         Contains(MenuText(menu, sutty::CommandId::kSessionClosePane),
                  L"Ctrl+Shift+W") &&
+        Contains(MenuText(menu, sutty::CommandId::kSessionTmuxCompat),
+                 L"Ctrl+Shift+M") &&
         MenuText(menu, sutty::CommandId::kHelpAbout).find(L'\t') ==
             std::wstring::npos &&
-        Contains(MenuText(menu, sutty::CommandId::kEditFind), L"Ctrl+F");
+        Contains(MenuText(menu, sutty::CommandId::kEditFind), L"Ctrl+F") &&
+        Contains(MenuText(menu, sutty::CommandId::kEditShowSuggestions),
+                 L"Ctrl+Shift+Space") &&
+        MenuText(menu, sutty::CommandId::kEditToggleAutoSuggest).find(L'\t') ==
+            std::wstring::npos;
 
     const std::vector<ACCEL> accelerators =
         ReadAccelerators(window.accelerator_for_testing());
     const bool accelerator_contract =
-        accelerators.size() == 7 &&
+        accelerators.size() == 9 &&
         HasAccelerator(accelerators, sutty::CommandId::kFileNewSession,
                        FCONTROL | FSHIFT, 'N') &&
         HasAccelerator(accelerators, sutty::CommandId::kEditCopy,
                        FCONTROL | FSHIFT, 'C') &&
         HasAccelerator(accelerators, sutty::CommandId::kEditPaste,
                        FCONTROL | FSHIFT, 'V') &&
+        HasAccelerator(accelerators, sutty::CommandId::kEditShowSuggestions,
+                       FCONTROL | FSHIFT, VK_SPACE) &&
         HasAccelerator(accelerators, sutty::CommandId::kHelpTopics, 0, VK_F1) &&
         HasAccelerator(accelerators, sutty::CommandId::kSessionSplitRight,
                        FCONTROL | FSHIFT, 'D') &&
         HasAccelerator(accelerators, sutty::CommandId::kSessionSplitDown,
                        FCONTROL | FSHIFT, 'E') &&
         HasAccelerator(accelerators, sutty::CommandId::kSessionClosePane,
-                       FCONTROL | FSHIFT, 'W');
+                       FCONTROL | FSHIFT, 'W') &&
+        HasAccelerator(accelerators, sutty::CommandId::kSessionTmuxCompat,
+                       FCONTROL | FSHIFT, 'M');
 
     const float base = window.font_size_points_for_testing();
     SendFontKey(window, VK_OEM_PLUS, true);

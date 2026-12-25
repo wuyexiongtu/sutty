@@ -31,26 +31,36 @@ struct CdPathParseResult {
     std::wstring query_directory;
     std::wstring directory_part;
     std::wstring prefix;
+    // RC-06-2: current token range [token_begin, token_end) in Unicode
+    // code-point indexes, and the decoded token text before the cursor used
+    // for query resolution. token_begin <= cursor <= token_end defines whether
+    // a path mention is active; an empty trailing token has begin == end.
+    std::size_t token_begin = 0;
+    std::size_t token_end = 0;
+    std::wstring replacement_query;
     // Canonical command token (for example "cd", "cat" or "cp").
     std::wstring command = L"cd";
-    // Normalized text before the current path token, including the command,
-    // leading non-path arguments and earlier path arguments, with one trailing
-    // space (for example "cp src/" or "cd ").
+    // Raw text before the current path token (for display / full-line fill).
     std::wstring command_prefix;
     // True for read-only/file-management commands that accept files and dirs.
     bool allow_files = false;
 };
 
-// Pure parser for path prediction. Supports `cd`/`pushd` (one simple path,
+// Pure parser for path prediction. Supports `cd`/`pushd` (one path,
 // directories only), read-only commands `ls`, `cat`, `less`, `more`, `head`,
-// `tail`, `vi`, `vim`, `nano`, `stat` (one simple path, files and dirs), and
+// `tail`, `vi`, `vim`, `nano`, `stat` (one path, files and dirs), and
 // file-management commands `cp`, `mv`, `rm`, `ln`, `touch`, `chmod`, `chown`,
-// `chgrp` (multiple simple path arguments; chmod/chown/chgrp skip their first
-// mode/owner argument). Options, quoting, expansion and shell operators return
-// inactive.
+// `chgrp` (multiple path arguments; chmod/chown/chgrp skip their first
+// mode/owner argument). Options beginning with '-' never produce path
+// candidates; later normal arguments still can. Simple quotes and backslash
+// escapes are supported; unclosed quotes, shell expansion/globs/operators and
+// control characters make the whole line path-inactive.
+// cursor_codepoint_index is the tracked line cursor in Unicode code points;
+// npos means the end of the line.
 CdPathParseResult ParseCdPathPredictionLine(
     std::wstring_view line,
-    std::wstring_view current_directory);
+    std::wstring_view current_directory,
+    std::size_t cursor_codepoint_index = static_cast<std::size_t>(-1));
 
 // Stable cache key for the resolved query directory:
 // "cwd:<abs>", "home:<relative>", "abs:<abs>", or empty when inactive.
@@ -113,10 +123,15 @@ struct CdSuggestionItem {
     // For directory items, the complete `cd <path>` display line without a
     // trailing '/'; for history items, the original history command text.
     std::wstring display;
-    // Complete line to send after erasing the tracked current line.
+    // Complete line for display/full-line fill (history commands use the full
+    // line; path items use command_prefix + replacement).
     std::wstring fill_command;
     // True only when the listed path entry's name is in history_path_names.
     bool in_history_directory = false;
+    // RC-06-2: path token replacement text (directory_part + quoted entry;
+    // empty for history commands). Accepting a path item replaces only
+    // [parse.token_begin, parse.token_end) with this text.
+    std::wstring replacement;
 };
 
 // Builds the merged popup list from typed path entries: entries present in

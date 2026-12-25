@@ -1,4 +1,4 @@
-// probe: a missing-glyph prompt discovered during a canvas-only paint
+// SUT-30 probe: a missing-glyph prompt discovered during a canvas-only paint
 // must schedule a status-bar repaint. Without that, the status bar can keep
 // showing "STATUS: ready" until an unrelated shell invalidation arrives.
 #include "app_window.h"

@@ -9,9 +9,9 @@
 #include <vector>
 
 static_assert(std::is_trivially_copyable_v<sutty::diagnostics::Record>,
-              "Record must not carry dynamic text payload");
+              "P2-09a: Record must not carry dynamic text payload");
 static_assert(std::is_standard_layout_v<sutty::diagnostics::Record>,
-              "Record must remain a fixed field channel");
+              "P2-09a: Record must remain a fixed field channel");
 
 namespace {
 
@@ -250,7 +250,7 @@ bool TestFormat()
         "format.drain_timer_failed", line,
         "sutty: level=warn ui.session-drain-timer-failed");
 
-    // the dropped-input event must produce a real line instead of
+    // AUD-84: the dropped-input event must produce a real line instead of
     // silently returning zero from FormatDiagnostic.
     record = {};
     record.event = sutty::diagnostics::Event::kSessionInputDropped;
@@ -394,7 +394,7 @@ void ReentrantSink(void* context, const char*, std::size_t)
     auto* state = static_cast<ReentrantSinkState*>(context);
     state->called = true;
     if (!state->reentered) {
-        // Emit must not hold the diagnostics lock while calling the
+        // AUD-72: Emit must not hold the diagnostics lock while calling the
         // sink, otherwise this same-thread re-entry would deadlock.
         sutty::diagnostics::SetSinkForTesting(nullptr, nullptr);
         state->reentered = true;

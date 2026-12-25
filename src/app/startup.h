@@ -8,7 +8,7 @@
 
 namespace sutty {
 
-// the production entry point and deterministic startup tests share
+// AUD-01b: the production entry point and deterministic startup tests share
 // this boundary. Both callbacks are plain function pointers so creating the
 // boundary itself cannot allocate before RunApplication's try/catch is active.
 using ClipboardFactory = std::unique_ptr<Clipboard> (*)();

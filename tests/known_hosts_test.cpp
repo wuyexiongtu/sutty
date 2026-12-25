@@ -270,7 +270,7 @@ int main() {
                                   &error) == KnownHostStatus::kMatch,
                     true);
 
-    // OpenSSH `HashKnownHosts yes` entries must match the same plain
+    // F-07: OpenSSH `HashKnownHosts yes` entries must match the same plain
     // host token. libssh2 hashes the input host with the stored salt when the
     // entry is SHA1, so the check must stay on its PLAIN input type (adding
     // LIBSSH2_KNOWNHOST_TYPE_SHA1 to the input mask would be rejected by
@@ -365,7 +365,7 @@ int main() {
     ok &= CheckBool("key.bytes", key_bytes == raw_key, true);
     DeleteFileW(key_path.c_str());
 
-    // a writer may append after the initial size was captured. The
+    // AUD-05: a writer may append after the initial size was captured. The
     // reader must not publish the stale, partial snapshot as a complete file.
     const std::wstring grow_path = known_hosts_path + L"-grow";
     DeleteFileW(grow_path.c_str());

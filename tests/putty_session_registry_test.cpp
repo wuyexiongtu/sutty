@@ -418,12 +418,12 @@ void TestOverrides() {
 
     options.mode = LaunchMode::kPuttyCompat;
     options.has_port = true;
-    options.port = 2222;
+    options.port = 50022;
     options.has_user = true;
-    options.user = L"demo";
+    options.user = L"jm";
     ApplyPuttySessionOverrides(options, &info);
-    Check(info.host == L"host.example" && info.port == 2222 &&
-              info.user == L"demo" &&
+    Check(info.host == L"host.example" && info.port == 50022 &&
+              info.user == L"jm" &&
               info.public_key_file == L"key.ppk",
           "overrides_both");
 

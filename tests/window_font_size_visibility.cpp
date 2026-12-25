@@ -1,4 +1,4 @@
-// proves the menu font-size path rebuilds metrics, clears the glyph
+// P1-04d-1: proves the menu font-size path rebuilds metrics, clears the glyph
 // cache, reflows the grid, clamps the cursor, updates menu state and keeps text
 // visible. Runs at a deterministic 96 DPI.
 #include "app_window.h"
@@ -417,7 +417,7 @@ int main() {
     const bool command_ok =
         command_increase_ok && command_decrease_ok && command_reset_ok;
 
-    // Ctrl+wheel is a separate high-resolution font-size stream.
+    // P3-05: Ctrl+wheel is a separate high-resolution font-size stream.
     const float wheel_base = window.font_size_points_for_testing();
     SendMessageW(
         hwnd,
@@ -473,7 +473,7 @@ int main() {
         ctrl_wheel_half_step && ctrl_wheel_upper_clamped &&
         ctrl_wheel_lower_clamped;
 
-    // Ctrl+Plus/Minus are app shortcuts for the existing font commands.
+    // P3-05: Ctrl+Plus/Minus are app shortcuts for the existing font commands.
     const float shortcut_base = window.font_size_points_for_testing();
     const auto send_font_key = [&](WPARAM key, bool shift, bool control) {
         window.SetSessionModifiersForTesting(shift, control);
@@ -514,7 +514,7 @@ int main() {
         ctrl_numpad_minus && ctrl_shift_plus && ctrl_zero &&
         plain_plus_ignored;
 
-    // font-size and high-contrast combination boundaries. The three
+    // P3-05b-1: font-size and high-contrast combination boundaries. The three
     // cases cover the minimum/maximum font size at 80x24 and the wide 200x50
     // grid at 8pt; selection search overlays must remain usable after each
     // rebuild, and the canvas/ink roles must still come from the system.

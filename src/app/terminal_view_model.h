@@ -7,7 +7,7 @@
 
 namespace sutty::app {
 
-// overlay scrollbar geometry. This module is deliberately free of
+// P1-07a-3: overlay scrollbar geometry. This module is deliberately free of
 // windows.h so the thumb/track math can be reused by later selection tests.
 inline constexpr int kScrollbarWidthDip = 10;
 inline constexpr int kScrollbarMinThumbPx = 16;
@@ -72,7 +72,7 @@ struct ViewSpan {
     unsigned column_count = 0;
 };
 
-// selection anchors are absolute line ids, so scrolling never changes
+// P1-07b: selection anchors are absolute line ids, so scrolling never changes
 // the selection. The model is pure geometry/state: it never reads a screen,
 // HWND or clipboard. Hit-testing and wide-cell snapping stay in AppWindow.
 class SelectionModel {

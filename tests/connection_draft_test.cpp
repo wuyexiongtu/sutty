@@ -9,6 +9,8 @@
 namespace {
 
 using sutty::BuildSshSessionConfig;
+using sutty::MakePrefillDraftFromSshConfig;
+using sutty::SshConfigHasReusableCredentials;
 using sutty::ConnectionChainNode;
 using sutty::ConnectionChainNodeKind;
 using sutty::ConnectionDraft;
@@ -779,6 +781,70 @@ bool TestHostTrimming() {
     return ok;
 }
 
+bool TestDuplicateHelpers() {
+    bool ok = true;
+    ConnectionDraft draft = MakeJumpProxyDraft();
+    ConnectionChainNode target_proxy = MakeProxyNode(
+        SshProxyType::kSocks5, L"target-proxy.example.test", 1080);
+    target_proxy.proxy.auth_method = SshProxyAuthMethod::kUsernamePassword;
+    target_proxy.proxy.username = L"target-proxy-user";
+    target_proxy.proxy.password = L"target-proxy-secret";
+    draft.chain.push_back(std::move(target_proxy));
+
+    SshSessionConfig config;
+    ConnectionDraftError error;
+    ok &= CheckBool("duplicate.build",
+                    BuildSshSessionConfig(std::move(draft), &config, &error),
+                    true);
+    ok &= CheckBool("duplicate.reusable.true",
+                    SshConfigHasReusableCredentials(config), true);
+
+    ConnectionDraft prefill = MakePrefillDraftFromSshConfig(config);
+    ok &= CheckWide("duplicate.prefill.host", prefill.host,
+                    L"example.test");
+    ok &= CheckWide("duplicate.prefill.user", prefill.user, L"alice");
+    ok &= CheckInt("duplicate.prefill.port",
+                   static_cast<int>(prefill.port), 2222);
+    ok &= CheckBool("duplicate.prefill.no_target_secret",
+                    prefill.password.empty() && prefill.passphrase.empty(),
+                    true);
+    ok &= CheckInt("duplicate.prefill.chain_size",
+                   static_cast<int>(prefill.chain.size()), 3);
+    if (prefill.chain.size() == 3) {
+        ok &= CheckBool("duplicate.prefill.chain_order",
+                        prefill.chain[0].kind ==
+                                ConnectionChainNodeKind::kProxy &&
+                            prefill.chain[1].kind ==
+                                ConnectionChainNodeKind::kJump &&
+                            prefill.chain[2].kind ==
+                                ConnectionChainNodeKind::kProxy,
+                        true);
+        ok &= CheckWide("duplicate.prefill.jump_proxy", prefill.chain[0].proxy.host,
+                        L"jump-proxy.example.test");
+        ok &= CheckBool("duplicate.prefill.no_proxy_secret",
+                        prefill.chain[0].proxy.password.empty() &&
+                            prefill.chain[2].proxy.password.empty(),
+                        true);
+        ok &= CheckWide("duplicate.prefill.jump", prefill.chain[1].jump.endpoint.host,
+                        L"jump.example.test");
+        ok &= CheckBool("duplicate.prefill.no_jump_secret",
+                        prefill.chain[1].jump.auth.password.empty(),
+                        true);
+        ok &= CheckWide("duplicate.prefill.target_proxy",
+                        prefill.chain[2].proxy.host,
+                        L"target-proxy.example.test");
+    }
+
+    config.auth.password.clear();
+    ok &= CheckBool("duplicate.reusable.missing_target",
+                    SshConfigHasReusableCredentials(config), false);
+    config.auth.password = L"restored";
+    config.jumps[0].endpoint.proxy_chain.proxies[0].password.clear();
+    ok &= CheckBool("duplicate.reusable.missing_proxy",
+                    SshConfigHasReusableCredentials(config), false);
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -794,13 +860,14 @@ int main() {
     const bool chain_ok = TestBuildChainMapping();
     const bool failure_ok = TestBuildFailureAndSecrets();
     const bool trim_ok = TestHostTrimming();
+    const bool duplicate_ok = TestDuplicateHelpers();
     const bool ok = port_ok && validation_ok && base_ok && proxy_jump_ok &&
-                    chain_ok && failure_ok && trim_ok;
+                    chain_ok && failure_ok && trim_ok && duplicate_ok;
     std::printf(
         "connection_draft port=%d validation=%d base=%d proxy_jump=%d "
-        "chain=%d failure_secrets=%d trim=%d exit=%d\n",
+        "chain=%d failure_secrets=%d trim=%d duplicate=%d exit=%d\n",
         port_ok ? 1 : 0, validation_ok ? 1 : 0, base_ok ? 1 : 0,
         proxy_jump_ok ? 1 : 0, chain_ok ? 1 : 0, failure_ok ? 1 : 0,
-        trim_ok ? 1 : 0, ok ? 0 : 1);
+        trim_ok ? 1 : 0, duplicate_ok ? 1 : 0, ok ? 0 : 1);
     return ok ? 0 : 1;
 }

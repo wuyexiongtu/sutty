@@ -297,7 +297,7 @@ struct LoopbackBridge::Impl {
             u_long blocking = 0;
             ioctlsocket(jump_socket, FIONBIO, &blocking);
         }
-        // release is repeated by StopAndJoin/destructor after
+        // AUD-30: release is repeated by StopAndJoin/destructor after
         // WaitAndJoin; a stale handle value could already belong to an
         // unrelated socket. Keep session only while a channel free retry
         // is still pending.

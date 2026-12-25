@@ -103,7 +103,7 @@ bool RunSinglePromptAccept() {
 bool RunReuseDoesNotPrompt() {
     HostKeyPromptBroker broker;
     const HostKeyInfo key =
-        Key(L"reuse.example", 2222, "ssh-rsa", "blob-reuse");
+        Key(L"reuse.example", 50022, "ssh-rsa", "blob-reuse");
     std::uint64_t first_id = 0;
     std::size_t first_calls = 0;
     const bool first = AcceptNow(&broker, key, 1, &first_id, &first_calls);
@@ -436,9 +436,9 @@ bool RunCancelAllWakesEveryWaiter() {
     return ok;
 }
 
-// ResetForTesting is a noexcept cleanup path. A pending prompt that
+// AUD-04: ResetForTesting is a noexcept cleanup path. A pending prompt that
 // was never accepted must be rejected and must not be written to the trust
-// store. This is the direct regression guard for the terminate chain.
+// store. This is the direct regression guard for the audited terminate chain.
 bool RunResetForTestingDoesNotTrust() {
     HostKeyPromptBroker broker;
     const HostKeyInfo key =

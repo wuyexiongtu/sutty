@@ -4,7 +4,7 @@
 
 namespace sutty {
 
-// Win32 IMM32 adapter. Stateless; each operation acquires and releases
+// P1-08a: Win32 IMM32 adapter. Stateless; each operation acquires and releases
 // the input context on the UI thread.
 class Win32ImeBackend final : public ImeBackend {
 public:

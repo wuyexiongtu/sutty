@@ -227,7 +227,7 @@ struct FakeState {
     bool block_history_exec = false;
     bool history_exec_started = false;
     bool history_exec_release = false;
-    // directory-query exec responses, independent of history exec.
+    // RC-02 directory-query exec responses, independent of history exec.
     bool cd_exec_ok = true;
     bool cd_exec_truncated = false;
     bool cd_exec_timeout = false;
@@ -239,7 +239,7 @@ struct FakeState {
     bool block_cd_exec = false;
     bool cd_exec_started = false;
     bool cd_exec_release = false;
-    // tmux probe exec responses, independent of history and cd exec.
+    // RC-05 tmux probe exec responses, independent of history and cd exec.
     bool tmux_exec_ok = true;
     bool tmux_exec_truncated = false;
     bool tmux_exec_timeout = false;
@@ -1327,6 +1327,14 @@ bool TestStartupAndSecrets()
                     WaitForState(*worker, SessionState::kRunning), true);
     ok &= CheckBool("startup.auth_retained",
                     hooks.auth_secrets_cleared.load(), false);
+    sutty::ssh::SshSessionConfig copied_while_running;
+    ok &= CheckBool("startup.copy_config",
+                    worker->CopyConnectionConfig(&copied_while_running), true);
+    ok &= CheckBool("startup.copy_config.password",
+                    copied_while_running.auth.password == L"secret", true);
+    ok &= CheckBool("startup.copy_config.host",
+                    copied_while_running.endpoint.host == L"fake.test", true);
+    copied_while_running.ClearSecrets();
     ok &= CheckBool("startup.saw_password", state->saw_password.load(), true);
 
     const std::vector<std::string> trace = state->Trace();
@@ -1368,6 +1376,14 @@ bool TestStartupAndSecrets()
     ok &= CheckInt("startup.close_count", state->close_count.load(), 1);
     ok &= CheckBool("startup.auth_cleared_after_stop",
                     hooks.auth_secrets_cleared.load(), true);
+    sutty::ssh::SshSessionConfig copied_after_stop;
+    ok &= CheckBool("startup.copy_config_after_stop",
+                    worker->CopyConnectionConfig(&copied_after_stop), true);
+    ok &= CheckBool("startup.copy_config_after_stop.password",
+                    copied_after_stop.auth.password.empty(), true);
+    ok &= CheckBool("startup.copy_config_after_stop.host",
+                    copied_after_stop.endpoint.host == L"fake.test", true);
+    copied_after_stop.ClearSecrets();
     ok &= CheckInt("startup.no_frame_after_stop",
                    observer.frame_count(), frames_at_stop);
     ok &= CheckInt("startup.no_state_after_stop",
@@ -2091,7 +2107,7 @@ bool TestStaleInputAfterResize()
                    static_cast<int>(SessionState::kRunning));
     ok &= CheckBool("stale.no_stale_write",
                     state->Contains(std::string("write:\x1b[<0;31;11M")), false);
-    // follow-up: each dropped event is counted so the loss stays
+    // AUD-14 follow-up: each dropped event is counted so the loss stays
     // observable instead of vanishing silently.
     ok &= CheckInt("stale.dropped_events",
                    static_cast<int>(worker->status().dropped_input_events), 2);
@@ -2263,7 +2279,7 @@ bool TestModelResizeFailure()
     // failed resize published no replacement at the requested size.
     (void)worker->TakeLatestFrame();
 
-    // failure baseline: the fake SSH layer cannot make ScreenModel::Resize
+    // F-06 failure baseline: the fake SSH layer cannot make ScreenModel::Resize
     // fail, so the hook stands in for the real allocation failure.
     hooks.fail_terminal_resize.store(true);
     SessionError error;
@@ -2509,7 +2525,7 @@ bool TestSearchAndReveal()
         result->search.matches.empty() ? 0 : result->search.matches[0].line_id;
     ok &= CheckBool("search.result.line", target_line != 0, true);
 
-    // a failed SearchResult allocation must publish a failure id once,
+    // R-06: a failed SearchResult allocation must publish a failure id once,
     // clear pending, and the next query must still work.
     std::uint64_t alloc_fail_id = 0;
     hooks.fail_next_search_publish.store(true);
@@ -2554,7 +2570,7 @@ bool TestSearchAndReveal()
                        static_cast<int>(result->search.total_matches), 1);
     }
 
-    // a page offset is carried through the worker result so the UI can
+    // R-08: a page offset is carried through the worker result so the UI can
     // navigate past its first 1,000 cached matches.
     std::uint64_t page_id = 0;
     ok &= CheckBool("search.page.post",
@@ -2603,7 +2619,7 @@ bool TestSearchAndReveal()
                                    }) != nullptr,
                     true);
 
-    // a queued reveal that fails against the current model must
+    // d-4/c-4: a queued reveal that fails against the current model must
     // publish an asynchronous result instead of leaving the UI stuck.
     (void)worker->TakeLatestFrame();
     const int reveal_notifications_before = observer.reveal_count();
@@ -2779,7 +2795,7 @@ bool TestRemoteHistory()
     ok &= CheckString("history.bash.raw", result.raw,
                       "git status\nls -la\n");
     ok &= CheckBool("history.bash.truncated", result.truncated, false);
-    // the history exec must carry its explicit bounded timeout, not
+    // AUD-82: the history exec must carry its explicit bounded timeout, not
     // the legacy 3000 ms default that froze the worker loop.
     ok &= CheckBool("history.bash.timeout_bounded",
                     state->HistoryExecLastTimeoutMs() ==
@@ -3506,7 +3522,7 @@ bool TestCdDirectoryPrediction()
     ok &= CheckBool("cd.abs.command_sh",
                     abs_command.rfind("/bin/sh -c '", 0) == 0, true);
     ok &= CheckBool("cd.abs.command_ls",
-                    abs_command.find("ls -1p \"$d\"") != std::string::npos,
+                    abs_command.find("ls -1pA \"$d\"") != std::string::npos,
                     true);
     ok &= CheckBool("cd.abs.command_quoted",
                     abs_command.find("'/srv/a b'\\''c;$HOME'") !=
@@ -3599,7 +3615,7 @@ bool TestCdDirectoryPrediction()
     oversized.push_back('\n');
     state->SetCdExecResponse(oversized);
     query.root = CdDirectoryQueryRoot::kCwd;
-    query.directory = "/home/demo";
+    query.directory = "/home/jm";
     request_id = 0;
     ok &= CheckBool("cd.cap.post",
                     worker->PostCdDirectoryRequest(query, &request_id, &error),
@@ -4050,7 +4066,7 @@ bool TestUnstartedDestructorClearsSecrets()
         if (!worker) {
             return false;
         }
-        // Start was never called, so only the destructor can clear the
+        // F-13: Start() was never called, so only the destructor can clear the
         // password/passphrase copied into the worker at construction.
     }
     return CheckBool("destructor.unstarted_secret_cleared",
@@ -4437,7 +4453,7 @@ bool TestPresentationMailbox()
     ok &= CheckInt("presentation_mailbox.notify_full", observer.frame_count(),
                    2);
 
-    // the background worker must read past a full mailbox and keep
+    // Phase 1: the background worker must read past a full mailbox and keep
     // the pending frame intact for the UI.
     worker->SetPresentationActive(false);
     const int reads_before_c = state->stdout_reads.load();
@@ -4483,7 +4499,7 @@ bool TestPresentationMailbox()
     ok &= CheckInt("presentation_mailbox.activation_notify",
                    observer.frame_count(), 3);
 
-    // return to active, fill the mailbox again, then switch away and
+    // Phase 2: return to active, fill the mailbox again, then switch away and
     // verify activation replaces the newest pending frame instead of failing.
     state->PushStdout("D");
     ok &= CheckBool("presentation_mailbox.d", WaitUntil([&hooks]() {
@@ -4631,7 +4647,7 @@ bool TestPresentationBackgroundFinal()
     }
     ok &= CheckReason("presentation_final.reason", final_status.end_reason,
                       SessionEndReason::kRemoteClosed);
-    // a remote close is terminal and never starts an automatic retry.
+    // P2-07e-1: a remote close is terminal and never starts an automatic retry.
     ok &= CheckInt("presentation_final.reconnect_attempts",
                    hooks.reconnect_attempts.load(), 0);
     ok &= CheckInt("presentation_final.reconnect_attempt",
@@ -4872,7 +4888,7 @@ bool TestKeepAlivePolling()
                    static_cast<int>(SessionState::kRunning));
 
     // A keepalive-driven poll failure is a transport loss, never a remote
-    // close. now feeds it into automatic backoff reconnect.
+    // close. P2-07c-2 now feeds it into automatic backoff reconnect.
     state->FailPollAsKeepAlive();
     ok &= CheckBool(
         "keepalive.reconnected",
@@ -5101,7 +5117,7 @@ bool TestReconnectRebuildFailure()
     ok &= CheckInt("reconnect_fail.close_count",
                    state->close_count.load(), 6);
 
-    // a disconnected worker accepts one manual retry, resets the
+    // P2-07d-1: a disconnected worker accepts one manual retry, resets the
     // five-attempt budget, and reuses the same worker/config immediately.
     state->connect_ok.store(true);
     SessionError manual_error;
@@ -5681,7 +5697,7 @@ bool TestEndReasonText()
 {
     bool ok = true;
     const wchar_t* const kSecrets[] = {
-        L"hunter2", L"C:\\Users\\demo\\.ssh\\id_rsa", L"passphrase"};
+        L"hunter2", L"C:\\Users\\jm\\.ssh\\id_rsa", L"passphrase"};
 
     {
         SessionStatus status;
@@ -5702,7 +5718,7 @@ bool TestEndReasonText()
         status.error.ssh_source = sutty::ssh::SshErrorSource::kWinsock;
         status.error.ssh_code = 10060;
         status.error.detail =
-            L"hunter2 C:\\Users\\demo\\.ssh\\id_rsa passphrase";
+            L"hunter2 C:\\Users\\jm\\.ssh\\id_rsa passphrase";
         const std::wstring text =
             sutty::session::BuildEndReasonText(status, 80, 24);
         ok &= CheckWString(
@@ -5738,7 +5754,7 @@ bool TestEndReasonText()
         status.error.ssh_source = sutty::ssh::SshErrorSource::kLibssh2;
         status.error.ssh_code = -18;
         status.error.detail =
-            L"hunter2 C:\\Users\\demo\\.ssh\\id_rsa passphrase";
+            L"hunter2 C:\\Users\\jm\\.ssh\\id_rsa passphrase";
         const std::wstring status_text =
             sutty::session::BuildEndReasonText(status, 80, 24);
         ok &= CheckWString(
@@ -6160,7 +6176,7 @@ bool TestEndReasons()
     }
 
     // 3. Poll failure while running now enters automatic reconnect; the
-    // transport-loss end reason is covered by the reconnect tests.
+    // transport-loss end reason is covered by the c-2 reconnect tests.
     // A start failure before kRunning remains terminal.
     {
         BeginDiagnosticsCapture();

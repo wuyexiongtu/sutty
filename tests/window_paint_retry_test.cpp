@@ -1,4 +1,4 @@
-// a persistent text-build allocation failure must not spin inside
+// P2-4: a persistent text-build allocation failure must not spin inside
 // WM_PAINT. The first failure retries immediately; later failures move to a
 // bounded timer backoff, and a successful paint resets the retry state.
 #include "app_window.h"

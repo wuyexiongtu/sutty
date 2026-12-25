@@ -1,4 +1,4 @@
-// evidence probe. This is not a CTest: it captures the 80x24 real
+// P1-04d-3 evidence probe. This is not a CTest: it captures the 80x24 real
 // AppWindow at injected 96/168 DPI metrics and the 200x50 offscreen D2D target
 // used because 200x50 at 168 DPI does not fit a real desktop window.
 //
@@ -336,7 +336,7 @@ void FillSample(
     }
 
     wchar_t header[80]{};
-    swprintf_s(header, L"sutty DPI capture  grid %ux%u", columns, rows);
+    swprintf_s(header, L"sutty P1-04d-3  grid %ux%u", columns, rows);
     PutText(snapshot, 1, 1, header, kTextColor);
     PutText(snapshot, 2, 1, L"ASCII: Aa 0123 [] {} # @ % + - * / = < >", kMutedColor);
     PutText(snapshot, 3, 1, L"CJK: 中文 简体 繁體 日本語 カタカナ 한국어", kTextColor);
@@ -488,8 +488,8 @@ bool RunWindowCapture(
     // Install the capture snapshot only after the initial ShowWindow/WM_SIZE
     // pass: the grid changes there, so UpdateGridLayout rebuilds the static
     // sample; replacing it earlier would silently capture the placeholder text
-    // again. Same-size layouts now preserve the injected snapshot.
-    // Force the same purposefully narrow chain used by so the PUA row
+    // again. Same-size layouts now preserve the injected snapshot (SUT-29).
+    // Force the same purposefully narrow chain used by P1-04d-2 so the PUA row
     // is a real missing-glyph tofu box, not a symbol another fallback owns.
     const bool chain_ok =
         window.set_text_chain_families_for_testing(
@@ -901,26 +901,26 @@ int wmain(int argc, wchar_t** argv) {
 
     ok = RunWindowCapture(
              96,
-             out_dir + L"dpi-capture-" + prefix + L"-96-80x24.png",
+             out_dir + L"p1-04d3-" + prefix + L"-96-80x24.png",
              &window_mode_96) &&
          ok;
     ok = RunWindowCapture(
              168,
-             out_dir + L"dpi-capture-" + prefix + L"-168-80x24.png",
+             out_dir + L"p1-04d3-" + prefix + L"-168-80x24.png",
              &window_mode_168) &&
          ok;
     ok = RunOffscreenCapture(
              96,
              200,
              50,
-             out_dir + L"dpi-capture-" + prefix + L"-96-200x50.png",
+             out_dir + L"p1-04d3-" + prefix + L"-96-200x50.png",
              &offscreen_mode_96) &&
          ok;
     ok = RunOffscreenCapture(
              168,
              200,
              50,
-             out_dir + L"dpi-capture-" + prefix + L"-168-200x50.png",
+             out_dir + L"p1-04d3-" + prefix + L"-168-200x50.png",
              &offscreen_mode_168) &&
          ok;
 

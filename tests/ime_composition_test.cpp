@@ -1,4 +1,4 @@
-// pure composition layout contracts. The tests cover cluster
+// P1-08b: pure composition layout contracts. The tests cover cluster
 // segmentation, fallback widths, wide-cluster wrapping, bottom truncation and
 // UTF-16 cursor mapping without an HWND or a real font chain.
 

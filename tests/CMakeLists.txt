@@ -1,4 +1,4 @@
-# all GUI tests run through this launcher. It holds a global named
+# R-11: all GUI tests run through this launcher. It holds a global named
 # mutex across independent CTest processes (Release/Debug or CI shards).
 add_executable(sutty_gui_test_launcher
     gui_test_launcher.cpp
@@ -1691,7 +1691,7 @@ set_tests_properties(sutty_window_dpi_contract PROPERTIES
 )
 
 # Evidence-only probe: not registered with CTest because it writes the eight
-# PNG artifacts named in the plan.
+# PNG artifacts named in the P1-04d-3 plan.
 add_executable(sutty_window_dpi_capture
     window_dpi_capture.cpp
 )
@@ -1870,7 +1870,7 @@ if(WIN32)
     endif()
 endif()
 
-# opt-in AppWindow performance probe. It is evidence tooling, not a
+# P3-06a-1: opt-in AppWindow performance probe. It is evidence tooling, not a
 # CTest: timing on shared/VM hosts is too noisy for the normal gate.
 add_executable(sutty_app_window_perf
     app_window_perf.cpp
@@ -1880,7 +1880,7 @@ target_compile_definitions(sutty_app_window_perf PRIVATE SUTTY_D2D_TEST_HOOKS)
 sutty_apply_win7_defaults(sutty_app_window_perf)
 sutty_set_subsystem(sutty_app_window_perf CONSOLE)
 
-# focus-sensitive GUI tests. RUN_SERIAL/RESOURCE_LOCK order tests inside
+# R-11: focus-sensitive GUI tests. RUN_SERIAL/RESOURCE_LOCK order tests inside
 # one ctest invocation; the TEST_LAUNCHER holds a global named mutex so
 # independent Release/Debug ctest processes also cannot overlap.
 set(SUTTY_GUI_TEST_TARGETS

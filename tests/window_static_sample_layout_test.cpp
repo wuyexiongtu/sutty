@@ -1,4 +1,4 @@
-// an unchanged layout pass must not replace the current snapshot, while
+// SUT-29: an unchanged layout pass must not replace the current snapshot, while
 // a real grid change must still rebuild it as a blank, grid-sized snapshot.
 #include "app_window.h"
 

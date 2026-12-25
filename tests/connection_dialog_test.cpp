@@ -368,8 +368,8 @@ bool BasicProxyHidden(HWND dialog) {
 void DriveFocusPassword(DriverContext* context, HWND dialog) {
     context->result.focus_prefill =
         GetText(dialog, kHostEdit) == L"prefill.example" &&
-        GetText(dialog, kPortEdit) == L"2222" &&
-        GetText(dialog, kUserEdit) == L"demo" &&
+        GetText(dialog, kPortEdit) == L"50022" &&
+        GetText(dialog, kUserEdit) == L"jm" &&
         GetText(dialog, kPasswordEdit).empty();
     context->result.password_focus_initial =
         FocusedControlIs(dialog, kPasswordEdit);
@@ -390,8 +390,8 @@ void DriveInitialNoticeFallback(DriverContext* context, HWND dialog) {
         GetText(dialog, kErrorText) == kExpectedInitialNotice;
     context->result.notice_prefill =
         GetText(dialog, kHostEdit) == L"prefill.example" &&
-        GetText(dialog, kPortEdit) == L"2222" &&
-        GetText(dialog, kUserEdit) == L"demo" &&
+        GetText(dialog, kPortEdit) == L"50022" &&
+        GetText(dialog, kUserEdit) == L"jm" &&
         GetText(dialog, kPasswordEdit) == L"pipe-secret";
     context->result.password_focus_initial =
         FocusedControlIs(dialog, kPasswordEdit);
@@ -941,19 +941,19 @@ void DriveChainPortGuard(DriverContext* context, HWND dialog) {
     const std::wstring jump_error = L"跳板端口必须是 1..65535 的整数";
     const std::wstring proxy_item = L"1. 代理 · HTTP CONNECT · p1.test:3128";
     const std::wstring proxy_edited =
-        L"1. 代理 · HTTP CONNECT · edited.test:3128";
+        L"1. 代理 · HTTP CONNECT · p1-edited.test:3128";
     const std::wstring jump_item = L"2. 跳板 · ju@j1.test:2222";
     const std::wstring jump_edited =
         L"2. 跳板 · ju@j1-edited.test:2222";
 
     // Proxy selected (index 0): an invalid port blocks add/move/select/OK
     // without rewriting the stored node or moving focus away from the port.
-    SetText(dialog, kProxyHostEdit, L"edited.test");
+    SetText(dialog, kProxyHostEdit, L"p1-edited.test");
     SetText(dialog, kProxyPortEdit, L"0");
     ClickButton(dialog, kAddProxyButton);
     const bool proxy_add_blocked =
         ListCount(dialog) == 2 && ListSelection(dialog) == 0 &&
-        GetText(dialog, kProxyHostEdit) == L"edited.test" &&
+        GetText(dialog, kProxyHostEdit) == L"p1-edited.test" &&
         GetText(dialog, kProxyPortEdit) == L"0" &&
         GetText(dialog, kErrorText) == proxy_error &&
         FocusedControlIs(dialog, kProxyPortEdit) &&
@@ -965,7 +965,7 @@ void DriveChainPortGuard(DriverContext* context, HWND dialog) {
         ListCount(dialog) == 2 && ListSelection(dialog) == 0 &&
         ListItemText(dialog, 0) == proxy_item &&
         ListItemText(dialog, 1) == jump_item &&
-        GetText(dialog, kProxyHostEdit) == L"edited.test" &&
+        GetText(dialog, kProxyHostEdit) == L"p1-edited.test" &&
         GetText(dialog, kProxyPortEdit) == L"0" &&
         GetText(dialog, kErrorText) == proxy_error &&
         FocusedControlIs(dialog, kProxyPortEdit);
@@ -974,7 +974,7 @@ void DriveChainPortGuard(DriverContext* context, HWND dialog) {
     const bool proxy_select_blocked =
         ListSelection(dialog) == 0 && Visible(dialog, kProxyPortEdit) &&
         !Visible(dialog, kJumpPortEdit) &&
-        GetText(dialog, kProxyHostEdit) == L"edited.test" &&
+        GetText(dialog, kProxyHostEdit) == L"p1-edited.test" &&
         GetText(dialog, kProxyPortEdit) == L"0" &&
         GetText(dialog, kErrorText) == proxy_error &&
         FocusedControlIs(dialog, kProxyPortEdit);
@@ -1048,7 +1048,7 @@ void DriveChainPortGuard(DriverContext* context, HWND dialog) {
 }
 
 void DriveChainOomKeepsChain(DriverContext* context, HWND dialog) {
-    // an OOM while formatting a validation error must leave the
+    // AUD-100: an OOM while formatting a validation error must leave the
     // configured chain intact even though the dialog stays open.
     SetText(dialog, kHostEdit, L"");
     sutty::FailNextConnectionDraftValidationMessageForTesting();
@@ -1764,8 +1764,8 @@ int wmain() {
     {
         sutty::ConnectionDraft draft;
         draft.host = L"prefill.example";
-        draft.port = 2222;
-        draft.user = L"demo";
+        draft.port = 50022;
+        draft.user = L"jm";
         sutty::ConnectionDialogOptions options;
         options.focus_password = true;
         sutty::ConnectionDialogResult result;
@@ -1792,8 +1792,8 @@ int wmain() {
     {
         sutty::ConnectionDraft draft;
         draft.host = L"prefill.example";
-        draft.port = 2222;
-        draft.user = L"demo";
+        draft.port = 50022;
+        draft.user = L"jm";
         draft.password = L"pipe-secret";
         sutty::ConnectionDialogOptions options;
         options.focus_password = true;
@@ -1830,7 +1830,7 @@ int wmain() {
             outcome == sutty::ConnectionDialogOutcome::kAccepted &&
             draft.chain.size() == 2 &&
             draft.chain[0].kind == sutty::ConnectionChainNodeKind::kProxy &&
-            draft.chain[0].proxy.host == L"edited.test" &&
+            draft.chain[0].proxy.host == L"p1-edited.test" &&
             draft.chain[0].proxy.port == 3128 &&
             draft.chain[1].kind == sutty::ConnectionChainNodeKind::kJump &&
             draft.chain[1].jump.endpoint.host == L"j1-edited.test" &&
@@ -1846,7 +1846,7 @@ int wmain() {
             config.jumps[0].endpoint.port == 2222 &&
             config.jumps[0].endpoint.proxy_chain.proxies.size() == 1 &&
             config.jumps[0].endpoint.proxy_chain.proxies[0].host ==
-                L"edited.test" &&
+                L"p1-edited.test" &&
             config.jumps[0].endpoint.proxy_chain.proxies[0].port == 3128 &&
             config.endpoint.proxy_chain.proxies.empty();
     }

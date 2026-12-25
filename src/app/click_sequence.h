@@ -6,7 +6,7 @@
 
 namespace sutty::app {
 
-// deterministic click-chain state for the active tab. The window owns
+// P3-02b-1: deterministic click-chain state for the active tab. The window owns
 // one instance; tests can drive it without sleeping for the system double-click
 // interval. A double-click message always promotes to click 2; the next press
 // within the interval and on the same base cell promotes to click 3 and resets.

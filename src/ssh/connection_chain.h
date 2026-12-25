@@ -53,7 +53,7 @@ bool ConnectChainBaseTcp(const std::wstring& host,
                          sutty::net::UniqueSocket* out_socket,
                          SshError* error);
 
-// Maps a ProxyConnectResult to SshError using the frozen taxonomy and
+// Maps a ProxyConnectResult to SshError using the frozen P2-04 taxonomy and
 // applies the requested role.
 void SetChainProxyError(SshError* error,
                         const ProxyConnectResult& result,

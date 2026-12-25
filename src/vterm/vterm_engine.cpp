@@ -351,8 +351,11 @@ bool VTermEngine::Feed(std::string_view bytes, std::string* response)
     while (consumed_total < bytes.size()) {
         const std::size_t remaining = bytes.size() - consumed_total;
         const std::size_t slice = std::min(remaining, kFeedSliceBytes);
-        const std::size_t consumed = vterm_input_write(
-            vt_, bytes.data() + consumed_total, slice);
+        const char* chunk = bytes.data() + consumed_total;
+        const std::size_t consumed = vterm_input_write(vt_, chunk, slice);
+        if (consumed > 0) {
+            ScanAlternateScrollModes(std::string_view(chunk, consumed));
+        }
         DrainOutput(response);
         consumed_total += consumed;
         if (consumed < slice) {
@@ -435,6 +438,152 @@ bool VTermEngine::Resize(unsigned rows, unsigned cols)
     return true;
 }
 
+void VTermEngine::ResetAlternateScrollState() noexcept
+{
+    alternate_scroll_ = false;
+    mode_parse_state_ = ModeParseState::kGround;
+    csi_params_length_ = 0;
+    csi_private_ = false;
+    csi_invalid_ = false;
+    csi_first_ = true;
+}
+
+void VTermEngine::ScanAlternateScrollModes(std::string_view bytes) noexcept
+{
+    for (const char raw : bytes) {
+        const unsigned char ch = static_cast<unsigned char>(raw);
+        switch (mode_parse_state_) {
+        case ModeParseState::kGround:
+            if (ch == 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kEscape;
+            }
+            break;
+        case ModeParseState::kEscape:
+            if (ch == '[') {
+                mode_parse_state_ = ModeParseState::kCsi;
+                csi_params_length_ = 0;
+                csi_private_ = false;
+                csi_invalid_ = false;
+                csi_first_ = true;
+            } else if (ch == ']') {
+                mode_parse_state_ = ModeParseState::kOsc;
+            } else if (ch == 'P' || ch == 'X' || ch == '^' || ch == '_') {
+                mode_parse_state_ = ModeParseState::kString;
+            } else if (ch == 'c') {
+                // RIS (ESC c) resets the terminal modes.
+                alternate_scroll_ = false;
+                mode_parse_state_ = ModeParseState::kGround;
+            } else if (ch == 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kEscape;
+            } else {
+                mode_parse_state_ = ModeParseState::kGround;
+            }
+            break;
+        case ModeParseState::kCsi:
+            if (ch == 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kEscape;
+            } else if (ch < 0x20u || ch == 0x7Fu) {
+                // Ignore C0 controls and DEL inside a CSI sequence.
+            } else if (ch >= 0x40u && ch <= 0x7Eu) {
+                FinishCsiMode(ch);
+                mode_parse_state_ = ModeParseState::kGround;
+            } else if (csi_first_) {
+                csi_first_ = false;
+                if (ch == '?') {
+                    csi_private_ = true;
+                } else {
+                    csi_invalid_ = true;
+                }
+            } else if (!csi_private_ ||
+                       !((ch >= '0' && ch <= '9') || ch == ';')) {
+                csi_invalid_ = true;
+            } else if (csi_params_length_ >= sizeof(csi_params_)) {
+                csi_invalid_ = true;
+            } else {
+                csi_params_[csi_params_length_++] = static_cast<char>(ch);
+            }
+            break;
+        case ModeParseState::kOsc:
+            if (ch == 0x07u) {
+                mode_parse_state_ = ModeParseState::kGround;
+            } else if (ch == 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kOscEscape;
+            }
+            break;
+        case ModeParseState::kOscEscape:
+            if (ch == '\\') {
+                mode_parse_state_ = ModeParseState::kGround;
+            } else if (ch != 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kOsc;
+            }
+            break;
+        case ModeParseState::kString:
+            if (ch == 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kStringEscape;
+            }
+            break;
+        case ModeParseState::kStringEscape:
+            if (ch == '\\') {
+                mode_parse_state_ = ModeParseState::kGround;
+            } else if (ch != 0x1Bu) {
+                mode_parse_state_ = ModeParseState::kString;
+            }
+            break;
+        }
+    }
+}
+
+void VTermEngine::FinishCsiMode(unsigned char final_byte) noexcept
+{
+    if (!csi_private_ || csi_invalid_ ||
+        (final_byte != 'h' && final_byte != 'l')) {
+        return;
+    }
+
+    bool has_1007 = false;
+    bool has_alt_screen_exit = false;
+    std::size_t index = 0;
+    while (index < csi_params_length_) {
+        while (index < csi_params_length_ && csi_params_[index] == ';') {
+            ++index;
+        }
+        if (index >= csi_params_length_) {
+            break;
+        }
+        int value = 0;
+        bool has_digit = false;
+        while (index < csi_params_length_ &&
+               csi_params_[index] >= '0' && csi_params_[index] <= '9') {
+            has_digit = true;
+            if (value < 1000000) {
+                value = value * 10 + (csi_params_[index] - '0');
+            }
+            ++index;
+        }
+        if (!has_digit) {
+            return;
+        }
+        if (value == 1007) {
+            has_1007 = true;
+        }
+        if (final_byte == 'l' &&
+            (value == 47 || value == 1047 || value == 1049)) {
+            has_alt_screen_exit = true;
+        }
+        if (index < csi_params_length_ && csi_params_[index] != ';') {
+            return;
+        }
+    }
+
+    if (has_1007) {
+        alternate_scroll_ = final_byte == 'h';
+    }
+    if (has_alt_screen_exit) {
+        // Leaving the alternate screen resets DECSET 1007 to off.
+        alternate_scroll_ = false;
+    }
+}
+
 void VTermEngine::Reset()
 {
     if (screen_ == nullptr) {
@@ -456,6 +605,7 @@ void VTermEngine::Reset()
     current_directory_utf8_.clear();
     osc7_length_ = 0;
     osc7_overflow_ = false;
+    ResetAlternateScrollState();
     first_live_line_id_ = 1;
     next_line_id_ = static_cast<std::uint64_t>(rows_) + 1;
     DrainOutput(nullptr);

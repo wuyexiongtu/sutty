@@ -1,4 +1,4 @@
-// runtime split-pane foundations. This deterministic window test
+// P4-07 P1-2: runtime split-pane foundations. This deterministic window test
 // proves (1) notification lParam pane-id routing distinguishes the primary
 // pane from an extra background pane inside the same active tab, (2) stale or
 // unknown pane ids are ignored, (3) tab close waits for every worker in the
@@ -547,7 +547,7 @@ bool TestRemoteExitPaneClose() {
         return false;
     }
 
-    // the last visible single-pane tab exits cleanly -> the window closes
+    // D2: the last visible single-pane tab exits cleanly -> the window closes
     // instead of lingering on the hidden placeholder tab.
     HWND window_hwnd = window.hwnd();
     survivor->CloseRemotely();
@@ -1500,7 +1500,7 @@ bool TestPaneCommandStateAndLimit() {
 }
 
 bool TestPollActiveExtraPaneRemoteExit() {
-    // the fallback mailbox poll must drain active-tab extra panes
+    // FULL-01: the fallback mailbox poll must drain active-tab extra panes
     // without holding references into extra_panes across pane erasure.
     {
         sutty::AppWindow window(
@@ -1628,7 +1628,7 @@ bool TestPollActiveExtraPaneRemoteExit() {
 }
 
 bool TestActiveExtraHostKeyResetRefresh() {
-    // follow-up: a host-key start failure on an active extra pane
+    // FULL-01 follow-up: a host-key start failure on an active extra pane
     // replaces that pane in place. The caller must re-resolve the pane by id
     // and run the focused refresh against the replacement, never dereference
     // the released SessionTab.

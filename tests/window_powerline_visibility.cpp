@@ -1,4 +1,4 @@
-// proves the Powerline PUA path draws a hollow tofu box and raises
+// P1-04d-2: proves the Powerline PUA path draws a hollow tofu box and raises
 // the one-time status-bar prompt, while normal ASCII/CJK text stays visible.
 // The test chain has Latin/CJK fallbacks but deliberately no Nerd Font, so the
 // PUA result does not depend on whether a Powerline font is installed.

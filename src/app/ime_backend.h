@@ -7,7 +7,7 @@
 
 namespace sutty {
 
-// UI-thread IME boundary. AppWindow never calls IMM32 directly; the
+// P1-08a: UI-thread IME boundary. AppWindow never calls IMM32 directly; the
 // backend is injected so window tests can drive message sequences with a fake
 // and the Win32 implementation remains the only external IME dependency.
 enum class ImeReadResult {
@@ -29,7 +29,7 @@ public:
         std::size_t max_chars,
         std::wstring* text) = 0;
 
-    // GCS_CURSORPOS is a character offset, not a composition buffer.
+    // P1-08b: GCS_CURSORPOS is a character offset, not a composition buffer.
     // max_chars is the current composition length; a cursor beyond it is
     // reported as kTooLarge so the caller can fall back to the string end.
     virtual ImeReadResult ReadCompositionCursor(

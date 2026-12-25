@@ -36,7 +36,7 @@ if(NOT EXISTS "${SUTTY_LIBVTERM_ROOT}/src/vterm.c")
     )
 endif()
 
-# libvterm 0.3.3 increments
+# SEC-01 (docs/phase-4/p4-02-security.md): libvterm 0.3.3 increments
 # csi.argi for every ';' without checking CSI_ARGS_MAX and then writes
 # args[argi].  args[16] overlaps parser.callbacks, so a CSI sequence with 17+
 # parameters corrupted the callback table and crashed on the next dispatch.
@@ -58,7 +58,7 @@ if(SUTTY_LIBVTERM_PATCH_MARKER EQUAL -1)
         SUTTY_LIBVTERM_PATCH_MARKER)
     if(SUTTY_LIBVTERM_PATCH_MARKER EQUAL -1)
         message(FATAL_ERROR
-            "libvterm CSI bounds patch did not apply; the pinned parser.c layout "
+            "libvterm SEC-01 patch did not apply; the pinned parser.c layout "
             "changed. Update third_party/libvterm/CMakeLists.txt.")
     endif()
     file(WRITE "${SUTTY_LIBVTERM_PARSER}" "${SUTTY_LIBVTERM_PARSER_SOURCE}")

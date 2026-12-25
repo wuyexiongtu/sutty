@@ -7,20 +7,24 @@
 
 #include "session_types.h"
 
+namespace sutty::ssh {
+struct SshSessionConfig;
+}
+
 namespace sutty::session {
 
 enum class SessionNotification : std::uint8_t {
     kFrameReady = 0,
     kStateChanged,
-    // a new SearchResult is waiting in TakeSearchResult.
+    // P3-01c: a new SearchResult is waiting in TakeSearchResult().
     kSearchReady,
     // A RevealResult is waiting in TakeRevealResult().
     kRevealReady,
     // A RemoteHistoryResult is waiting in TakeRemoteHistoryResult().
     kHistoryReady,
-    // a CdDirectoryResult is waiting in TakeCdDirectoryResult.
+    // RC-02: a CdDirectoryResult is waiting in TakeCdDirectoryResult().
     kCdDirectoryReady,
-    // a TmuxStateResult is waiting in TakeTmuxStateResult().
+    // RC-05: a TmuxStateResult is waiting in TakeTmuxStateResult().
     kTmuxStateReady,
 };
 
@@ -36,7 +40,7 @@ public:
     virtual bool OnSessionNotification(SessionNotification notification) noexcept = 0;
 };
 
-// Single-session worker contract. freezes the public surface; provides
+// Single-session worker contract. b-0 freezes the public surface; b-1 provides
 // the concrete implementation and factory. The worker owns the SSH session and
 // ScreenModel for its entire lifetime.
 class SessionWorker {
@@ -54,7 +58,7 @@ public:
     // worker thread to exit.
     virtual void RequestStop() noexcept = 0;
 
-    // asks an exhausted worker in kDisconnected to start a fresh
+    // P2-07d: asks an exhausted worker in kDisconnected to start a fresh
     // five-attempt budget immediately, without the first 1s backoff. The same
     // worker, tab and in-memory config are reused. Any other state, including
     // kRunning/kReconnecting, returns false with kBusy. Defaults to unsupported
@@ -68,8 +72,8 @@ public:
         return false;
     }
 
-    // seam: selects whether this worker publishes periodic snapshots
-    // to the UI. Default is active. records the request only; applies
+    // P2-06a-2 seam: selects whether this worker publishes periodic snapshots
+    // to the UI. Default is active. a-2 records the request only; b-1 applies
     // the transport/read and forced-full-frame behavior.
     virtual void SetPresentationActive(bool active) noexcept = 0;
 
@@ -142,7 +146,7 @@ public:
     virtual bool CopyText(const terminal::TextRange& range, std::string* utf8,
                           SessionError* error = nullptr) = 0;
 
-    // copies query into a latest-wins worker request. request_id is
+    // P3-01c/R-08: copies query into a latest-wins worker request. request_id is
     // assigned before return on success and set to 0 on failure. match_offset
     // selects the first global hit, allowing the UI to page past its 1,000
     // match cache without changing the query. The worker publishes at most one
@@ -181,7 +185,7 @@ public:
     // unconsumed result. Safe to call from the UI thread.
     virtual SearchResultPtr TakeSearchResult() noexcept { return nullptr; }
 
-    // when the worker cannot allocate the SearchResult, it publishes a
+    // R-06: when the worker cannot allocate the SearchResult, it publishes a
     // failure id through this slot instead of retrying forever. Returns false
     // when no unconsumed failure is pending.
     virtual bool TakeSearchFailure(std::uint64_t* request_id) noexcept {
@@ -189,7 +193,7 @@ public:
         return false;
     }
 
-    // requests that the primary view reveal line_id, placing it
+    // P3-01c: requests that the primary view reveal line_id, placing it
     // margin_rows below the top when possible. The worker computes and clamps
     // the offset, then publishes a frame. Requests are latest-wins.
     // line_id=0 is invalid; stopping workers return kStopped. request_id is
@@ -250,7 +254,7 @@ public:
         return false;
     }
 
-    // queues a latest-wins read-only directory listing request on its
+    // RC-02: queues a latest-wins read-only directory listing request on its
     // own request slot, separate from PostRemoteHistoryRequest(). Only
     // kRunning accepts the request; starting/reconnecting/disconnected return
     // kBusy, stopping/closed/failed return kStopped, idle returns
@@ -285,7 +289,7 @@ public:
         return false;
     }
 
-    // queues a latest-wins read-only tmux state probe on its own slot,
+    // RC-05: queues a latest-wins read-only tmux state probe on its own slot,
     // separate from remote history and cd directory requests. Only kRunning
     // accepts the request; starting/reconnecting/disconnected return kBusy,
     // stopping/closed/failed return kStopped, idle returns kNotInitialized,
@@ -326,12 +330,22 @@ public:
     // so lightweight test doubles remain source-compatible.
     virtual bool bracketed_paste() const noexcept { return false; }
 
+    // RC-06-6a: copies the connection topology and any credentials still
+    // retained for reconnect into *out. The caller owns and must clear *out.
+    // Returns false when the worker has no retained connection description
+    // (lightweight test doubles also inherit this default). Never logs or
+    // exposes secrets; callers stay in process memory only.
+    virtual bool CopyConnectionConfig(ssh::SshSessionConfig* out) const noexcept {
+        (void)out;
+        return false;
+    }
+
     // Thread-safe point-in-time status. The returned detail text never contains
     // credentials or terminal bytes.
     virtual SessionStatus status() const = 0;
 };
 
-// declares the factory for the frozen contract; provides the
+// b-0 declares the factory for the frozen contract; b-1 provides the
 // implementation. The returned worker owns config (including secrets); the
 // observer must remain valid until the worker reaches kClosed/kFailed.
 std::unique_ptr<SessionWorker> CreateSessionWorker(

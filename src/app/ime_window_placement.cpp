@@ -71,7 +71,7 @@ bool ComputeImeWindowPlacement(
 
     // Candidate height is IME-owned. Use the last grid row or a point that
     // crosses the client bottom as the deterministic trigger for moving it
-    // above the caret; the real IME is checked in.
+    // above the caret; the real IME is checked in P1-08c-5.
     const bool candidate_above =
         caret_row + 1 >= grid.rows || caret_bottom >= grid.client_height;
     const long long candidate_y =

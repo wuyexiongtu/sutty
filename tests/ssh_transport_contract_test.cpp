@@ -1502,7 +1502,7 @@ bool ProbeRealServer(bool* ran) {
            verifier_reject_info && verifier_changed_info;
 }
 
-// a pending dial must abort when the owner flips the cancel flag.
+// P4-03b-2: a pending dial must abort when the owner flips the cancel flag.
 // 192.0.2.0/24 is TEST-NET-1 and is expected to stay unroutable, which keeps
 // the connect in progress long enough to exercise the cancel path. If the host
 // rejects it instantly there is no pending dial, so the probe reports a skip.
@@ -1577,7 +1577,7 @@ int main() {
         SshTransport transport;
         SshError error;
         const bool connected = transport.Connect(multi_proxy, &error);
-        // accepts multi-proxy chains and now attempts the first hop
+        // RC-04-2 accepts multi-proxy chains and now attempts the first hop
         // instead of rejecting the configuration.
         ok &= CheckBool("multi_proxy.attempted", !connected, true);
         ok &= CheckBool("multi_proxy.stage",

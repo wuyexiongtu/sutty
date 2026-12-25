@@ -1,4 +1,4 @@
-// window-level recovery test: parks AppWindow's renderer in
+// SUT-19 window-level recovery test: parks AppWindow's renderer in
 // kUnavailable, proves WM_PAINT does not retry on its own, then proves
 // WM_DISPLAYCHANGE revives it while an unchanged-DPI WM_SETTINGCHANGE does not.
 

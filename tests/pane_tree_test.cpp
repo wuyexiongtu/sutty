@@ -262,6 +262,35 @@ int main() {
               group.tree().focused_pane_id() == 23 && group.valid(),
           "tab_close_pane_last_unchanged", &ok);
 
+    // 9. RC-06-6b: split ratio mutation with path addressing and clamping.
+    PaneTree ratio_tree(31);
+    Check(ratio_tree.Split(SplitAxis::kColumns, 32), "ratio_split_ok", &ok);
+    Check(ratio_tree.SetSplitRatio(0u, 0u, 700) &&
+              ratio_tree.root()->ratio_permille == 700 &&
+              ratio_tree.IsValid(),
+          "ratio_set_root", &ok);
+    Check(ratio_tree.SetSplitRatio(0u, 0u, 5) &&
+              ratio_tree.root()->ratio_permille ==
+                  sutty::kMinSplitRatioPermille,
+          "ratio_clamp_min", &ok);
+    Check(ratio_tree.SetSplitRatio(0u, 0u, 999) &&
+              ratio_tree.root()->ratio_permille ==
+                  sutty::kMaxSplitRatioPermille,
+          "ratio_clamp_max", &ok);
+    Check(!ratio_tree.SetSplitRatio(0u, 1u, 600) &&
+              !ratio_tree.SetSplitRatio(1u, 1u, 600) &&
+              !ratio_tree.SetSplitRatio(0u, 9u, 600) &&
+              ratio_tree.root()->ratio_permille ==
+                  sutty::kMaxSplitRatioPermille,
+          "ratio_bad_path_rejected", &ok);
+    Check(ratio_tree.Split(SplitAxis::kRows, 33), "ratio_nested_split", &ok);
+    Check(ratio_tree.SetSplitRatio(1u, 1u, 300) &&
+              ratio_tree.root()->second->axis == SplitAxis::kRows &&
+              ratio_tree.root()->second->ratio_permille == 300 &&
+              ratio_tree.root()->ratio_permille ==
+                  sutty::kMaxSplitRatioPermille && ratio_tree.IsValid(),
+          "ratio_set_nested", &ok);
+
     std::printf("pane_tree_test max=%zu final_count=%zu valid=%d %s\n",
                 sutty::kMaxPanesPerTab, group.tree().pane_count(),
                 group.valid() ? 1 : 0, ok ? "pane_tree=ok" : "pane_tree=failed");

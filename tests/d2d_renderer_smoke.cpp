@@ -136,7 +136,7 @@ int main() {
             !renderer.Resize(320, 200) &&
             renderer.state() == sutty::render::RendererState::kUnavailable &&
             renderer.last_hr() == E_INVALIDARG;
-        // once unavailable, Resize must not accept or record a new size,
+        // SUT-20: once unavailable, Resize must not accept or record a new size,
         // and must keep the diagnostic that explains the state.
         const bool rejected_resize =
             !renderer.Resize(400, 300) && renderer.width() == 320 && renderer.height() == 200 &&
@@ -150,7 +150,7 @@ int main() {
                       state_diagnostic_ok;
 
     renderer.Shutdown();
-    // a shut-down renderer reports E_NOTIMPL, not a success code, and
+    // SUT-25: a shut-down renderer reports E_NOTIMPL, not a success code, and
     // resets size/state so a caller cannot mistake it for a live target.
     const bool shutdown_ok =
         renderer.state() == sutty::render::RendererState::kUninitialized &&

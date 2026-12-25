@@ -1,4 +1,4 @@
-// opt-in real eight-session AppWindow acceptance. The deterministic
+// P2-06d: opt-in real eight-session AppWindow acceptance. The deterministic
 // view-selection suite owns capacity/presentation contracts; this test proves
 // eight direct SessionWorkers can connect, stay background-readable beyond
 // two publication windows, survive twenty tab switches, and release resources
@@ -361,7 +361,7 @@ int main() {
         sutty::test::SampleProcessResources();
 
     if (!EnvironmentFlag(L"SUTTY_TEST_MULTI_SESSION")) {
-        // exit 77 matches SKIP_RETURN_CODE so CTest reports Skipped
+        // AUD-19: exit 77 matches SKIP_RETURN_CODE so CTest reports Skipped
         // instead of a fake PASS; never print exit=0 on the skip path.
         std::printf(
             "app_window_multi_session skip=1 enabled=0 reason=missing_env\n");
@@ -539,7 +539,7 @@ int main() {
                 kSwitchTimeoutMs);
             // Record the tab's applied generation while it is still active.
             // Any later increment must come from the activation full frame,
-            // not from a background publish (which suppresses).
+            // not from a background publish (which b-1 suppresses).
             const std::uint64_t generation_before_background =
                 window.session_frame_generation_for_testing();
             const bool activate_second =

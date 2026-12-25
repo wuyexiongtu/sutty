@@ -7,14 +7,14 @@
 namespace sutty {
 namespace {
 
-// one-shot gate shared by the unhandled-exception filter and the
+// AUD-88: one-shot gate shared by the unhandled-exception filter and the
 // std::terminate handler. A second entry (for example a fault raised while
 // terminating) dies immediately instead of recursing.
 volatile LONG g_handling_crash = 0;
 
 LONG WINAPI CrashFilter(EXCEPTION_POINTERS*) noexcept {
-    // L2 of the contract: no allocation, locks, UI, file or registry
-    // writes.: ExitProcess runs DLL_PROCESS_DETACH, which can deadlock
+    // L2 of the P4-03 contract: no allocation, locks, UI, file or registry
+    // writes. AUD-88: ExitProcess runs DLL_PROCESS_DETACH, which can deadlock
     // when the crashing thread already holds the heap/loader lock.
     // TerminateProcess skips DllMain and preserves the frozen exit code.
     if (InterlockedCompareExchange(&g_handling_crash, 1, 0) != 0) {
@@ -28,7 +28,7 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS*) noexcept {
 
 void OnTerminate() noexcept {
     // L3: std::terminate is process-fatal, including an unrecoverable worker
-    // join failure. Do not unwind or show a CRT dialog.: same
+    // join failure. Do not unwind or show a CRT dialog. AUD-88: same
     // termination path and one-shot gate as CrashFilter.
     if (InterlockedCompareExchange(&g_handling_crash, 1, 0) != 0) {
         TerminateProcess(GetCurrentProcess(),

@@ -441,12 +441,12 @@ int main() {
     // window.
     {
         const std::wstring session = MakeSessionName(L"password");
-        Check(fixture.AddSession(session, L"pw.example", 2222, L"demo", nullptr),
+        Check(fixture.AddSession(session, L"pw.example", 50022, L"jm", nullptr),
               "registry_add_password");
         DriverSpec spec;
         spec.host = L"pw.example";
-        spec.port = L"2222";
-        spec.user = L"demo";
+        spec.port = L"50022";
+        spec.user = L"jm";
         spec.auth_index = 0;
         spec.password.clear();
         spec.key_path.clear();
@@ -474,13 +474,13 @@ int main() {
     // notice and no key path pre-filled; Cancel exits normally.
     {
         const std::wstring session = MakeSessionName(L"ppk");
-        Check(fixture.AddSession(session, L"ppk.example", 2222, L"demo",
+        Check(fixture.AddSession(session, L"ppk.example", 50022, L"jm",
                                  L"C:\\keys\\id_ed25519.ppk"),
               "registry_add_ppk");
         DriverSpec spec;
         spec.host = L"ppk.example";
-        spec.port = L"2222";
-        spec.user = L"demo";
+        spec.port = L"50022";
+        spec.user = L"jm";
         spec.auth_index = 0;
         spec.password.clear();
         spec.key_path.clear();
@@ -506,13 +506,13 @@ int main() {
     // the combined non-fatal notice and still falls back to password auth.
     {
         const std::wstring session = MakeSessionName(L"ppk_ignored");
-        Check(fixture.AddSession(session, L"ppk.example", 2222, L"demo",
+        Check(fixture.AddSession(session, L"ppk.example", 50022, L"jm",
                                  L"C:\\keys\\id_ed25519.ppk"),
               "registry_add_ppk_ignored");
         DriverSpec spec;
         spec.host = L"ppk.example";
-        spec.port = L"2222";
-        spec.user = L"demo";
+        spec.port = L"50022";
+        spec.user = L"jm";
         spec.auth_index = 0;
         spec.password.clear();
         spec.key_path.clear();
@@ -544,13 +544,13 @@ int main() {
     // "传递密码到 PuTTY" in WinSCP.
     {
         const std::wstring session = MakeSessionName(L"pwignored");
-        Check(fixture.AddSession(session, L"pwignored.example", 2222, L"demo",
+        Check(fixture.AddSession(session, L"pwignored.example", 50022, L"jm",
                                  nullptr),
               "registry_add_pwignored");
         DriverSpec spec;
         spec.host = L"pwignored.example";
-        spec.port = L"2222";
-        spec.user = L"demo";
+        spec.port = L"50022";
+        spec.user = L"jm";
         spec.auth_index = 0;
         spec.password.clear();
         spec.key_path.clear();
@@ -612,13 +612,13 @@ int main() {
     // the key path in the dialog; focus stays on the host field.
     {
         const std::wstring session = MakeSessionName(L"pubkey");
-        Check(fixture.AddSession(session, L"key.example", 2222, L"demo",
+        Check(fixture.AddSession(session, L"key.example", 50022, L"jm",
                                  L"C:\\keys\\id_ed25519"),
               "registry_add_pubkey");
         DriverSpec spec;
         spec.host = L"key.example";
-        spec.port = L"2222";
-        spec.user = L"demo";
+        spec.port = L"50022";
+        spec.user = L"jm";
         spec.auth_index = 1;
         spec.password.clear();
         spec.key_path = L"C:\\keys\\id_ed25519";

@@ -907,7 +907,7 @@ int main() {
     ok &= CheckBool("default_exec.timeout_exit_reset",
                     exec_exit_status == 0, true);
 
-    // chained proxy/jump configuration, limits, secrets and moves.
+    // RC-04-1: chained proxy/jump configuration, limits, secrets and moves.
     ok &= CheckBool("rc04.defaults_jumps_empty", defaults.jumps.empty(), true);
     ok &= CheckBool(
         "rc04.defaults_proxy_chain_empty",

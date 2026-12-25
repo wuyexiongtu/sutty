@@ -35,7 +35,7 @@
 namespace sutty {
 namespace {
 
-// the system high-contrast flag is process-wide, so one cached flag is
+// P3-05: the system high-contrast flag is process-wide, so one cached flag is
 // shared by every window's paint path. Tests set it through AppWindow's seam;
 // a real WM_SETTINGCHANGE refreshes it from SPI_GETHIGHCONTRAST.
 bool g_high_contrast = false;
@@ -54,12 +54,12 @@ constexpr int kTabStripPaddingDip = 8;
 constexpr int kTabGapDip = 2;
 constexpr int kTabMinWidthDip = 104;
 constexpr int kTabMaxWidthDip = 184;
-// the strip permanently reserves room for the new-tab button and
+// P2-01b-3: the strip permanently reserves room for the new-tab button and
 // each visible tab reserves room for its close glyph. The title is laid out
 // inside the remaining cell and ellipsized by DrawText.
 constexpr int kTabNewButtonWidthDip = 34;
 constexpr int kTabCloseWidthDip = 20;
-// overflow adds two compact edge buttons; they are reserved only
+// P2-01b-5b: overflow adds two compact edge buttons; they are reserved only
 // while at least one tab is outside the viewport.
 constexpr int kTabScrollButtonWidthDip = 20;
 constexpr COLORREF kCanvasColor = RGB(16, 18, 22);
@@ -109,13 +109,13 @@ constexpr COLORREF kSearchButtonActiveColor = RGB(52, 72, 100);
 constexpr COLORREF kSearchErrorTextColor = RGB(235, 120, 120);
 constexpr COLORREF kDividerColor = RGB(60, 66, 76);
 constexpr COLORREF kMutedTextColor = RGB(160, 166, 176);
-// disabled ink marks unavailable actions and paging boundaries. It
+// P2-01b-5b: disabled ink marks unavailable actions and paging boundaries. It
 // is no longer tied to an 8-tab cap; + only dims when the window cannot create.
 constexpr COLORREF kDisabledTextColor = RGB(100, 106, 116);
 constexpr COLORREF kCursorFillColor = RGB(70, 140, 210);
 constexpr COLORREF kCursorTextColor = RGB(16, 18, 22);
 constexpr COLORREF kCursorBorderColor = RGB(190, 225, 255);
-// the default terminal foreground, shared by ForegroundColor and
+// P3-04b-1: the default terminal foreground, shared by ForegroundColor and
 // BackgroundColor so a default-foreground background stays the exact mirror
 // of default-foreground text.
 constexpr COLORREF kDefaultForegroundColor = RGB(226, 231, 238);
@@ -136,17 +136,17 @@ constexpr COLORREF kGdiSearchBorderColor = RGB(240, 190, 70);
 constexpr COLORREF kGdiSearchCurrentBorderColor = RGB(255, 248, 200);
 constexpr COLORREF kScrollbarTrackColor = RGB(28, 31, 36);
 constexpr COLORREF kScrollbarThumbColor = RGB(96, 108, 124);
-// inline composition text stays on the terminal foreground; the caret
+// P1-08b: inline composition text stays on the terminal foreground; the caret
 // is a thin accent bar instead of the normal block cursor.
 constexpr COLORREF kCompositionTextColor = RGB(226, 231, 238);
 constexpr COLORREF kCompositionCaretColor = RGB(126, 200, 240);
 constexpr UINT_PTR kPaintRetryTimerId = 1;
 constexpr unsigned kPaintRetryBaseDelayMs = 50;
 constexpr unsigned kPaintRetryMaxDelayMs = 1000;
-// all observer traffic is reduced to the SessionTab wake-up in
+// P1-06b b-3: all observer traffic is reduced to the SessionTab wake-up in
 // session_tab.h. Timer ids stay outside the paint-retry id so a repaint retry
 // cannot mask a pending session stop.
-// Microsoft Pinyin consumes Ctrl+Minus before it can become
+// P3-05: Microsoft Pinyin consumes Ctrl+Minus before it can become
 // WM_KEYDOWN. Focus-scoped hotkeys keep the font shortcuts reachable while
 // sutty is the active window without stealing them from other applications.
 constexpr int kFontHotkeyIncrease = 0x5351;
@@ -158,29 +158,29 @@ constexpr int kFontHotkeyDecreaseNumpad = 0x5356;
 constexpr int kFontHotkeyReset = 0x5357;
 constexpr UINT_PTR kSessionCloseTimerId = 2;
 constexpr UINT_PTR kSessionInputRetryTimerId = 3;
-// the cursor blink timer must not share an id with the paint/session
+// F-12: the cursor blink timer must not share an id with the paint/session
 // timers above. A 500 ms half-period matches the usual terminal cadence.
 constexpr UINT_PTR kCursorBlinkTimerId = 4;
-// one timer drives tab-close polling and whole-window close. The
+// P2-01b-3: one timer drives tab-close polling and whole-window close. The
 // active-session close timer remains separate because Disconnect keeps the
 // window alive after the worker stops.
 constexpr UINT_PTR kTabCloseTimerId = 5;
 constexpr UINT_PTR kSearchDebounceTimerId = 6;
 constexpr unsigned kSearchDebounceMs = 150;
-// fallback mailbox drain. The worker normally posts kSessionNotifyMessage,
+// R-01: fallback mailbox drain. The worker normally posts kSessionNotifyMessage,
 // but a failed PostMessage must not strand the latest frame/status forever.
 constexpr UINT_PTR kSessionDrainTimerId = 7;
 constexpr unsigned kSessionDrainIntervalMs = 500;
 constexpr unsigned kTabClosePollMs = 20;
 constexpr unsigned kTabCloseForcePolls = 50;
 constexpr UINT kHostKeyPromptMessage = WM_APP + 2;
-// native tab context menu command ids. These are local to the
+// P2-01b-4a: native tab context menu command ids. These are local to the
 // popup menu; root-menu commands remain in commands.h.
 constexpr UINT kTabContextNew = 1;
 constexpr UINT kTabContextClose = 2;
 constexpr UINT kTabContextCloseOthers = 3;
 constexpr UINT kTabContextCloseRight = 4;
-// one fixed user-visible message for both the + click and the
+// P2-06c-1: one fixed user-visible message for both the + click and the
 // dialog entry. The count is part of the frozen capacity contract.
 constexpr wchar_t kLiveSessionCapacityStatus[] =
     L"最多同时运行 32 个会话，请先关闭一个会话";
@@ -193,15 +193,15 @@ constexpr std::uint8_t kCursorShapeBarLeft = 3;
 constexpr unsigned kSessionClosePollMs = 20;
 constexpr unsigned kSessionInputRetryMs = 16;
 constexpr unsigned kSessionStopWaitMs = 1000;
-// deferred host-key prompts retry on a slow timer so a modal pump
+// AUD-16: deferred host-key prompts retry on a slow timer so a modal pump
 // cannot busy-spin on an immediately re-posted message.
 constexpr UINT_PTR kHostKeyPromptRetryTimerId = 8;
 constexpr unsigned kHostKeyPromptRetryMs = 50;
 constexpr UINT_PTR kSelectionAutoScrollTimerId = 9;
 constexpr unsigned kSelectionAutoScrollMs = 50;
-// Focused-pane read-only tmux probe poll timer.
+// RC-05-2: focused-pane read-only tmux probe poll timer.
 constexpr UINT_PTR kTmuxProbeTimerId = 10;
-// One-shot post-submit tmux probe after Enter reaches a shell pane.
+// RC-05-3: one-shot post-submit tmux probe after Enter reaches a shell pane.
 constexpr UINT_PTR kTmuxSubmitProbeTimerId = 11;
 
 enum class TmuxCompatHint {
@@ -235,7 +235,7 @@ app::TmuxCompatGateInput TmuxGateInputForPane(
     return input;
 }
 
-// Effective working directory for the status bar and path
+// RC-05-3: effective working directory for the status bar and path
 // prediction. A fresh successful tmux probe wins over OSC 7; otherwise the
 // shell-reported OSC 7 value is kept as the fallback.
 std::string EffectiveCwdForPane(const SessionTab& pane,
@@ -283,7 +283,7 @@ TmuxCompatHint EvaluateTmuxCompatHint(const SessionTab& pane,
     return TmuxCompatHint::kProbing;
 }
 
-// modal loops keep pumping thread messages; the depth counter lets
+// AUD-16: modal loops keep pumping thread messages; the depth counter lets
 // nested prompt requests defer instead of breaking the outer modal contract.
 class ModalScope {
 public:
@@ -309,7 +309,7 @@ int CursorBandThickness(int extent) noexcept {
     return std::min(std::max(2, extent / 8), extent);
 }
 constexpr std::size_t kMaxPendingInputBytes = 64u * 1024u;
-// normalized clipboard text is capped as one unit. The same number
+// P1-07c-2: normalized clipboard text is capped as one unit. The same number
 // is the input-queue byte limit, so a single paste can never be partially
 // appended or silently truncated.
 constexpr std::size_t kPasteMaxBytes = 64u * 1024u;
@@ -318,7 +318,7 @@ constexpr std::size_t kPasteMaxBytes = 64u * 1024u;
 constexpr std::string_view kBracketedPasteStart = "\x1b[200~";
 constexpr std::string_view kBracketedPasteEnd = "\x1b[201~";
 constexpr std::size_t kBracketedPasteWrapperBytes = 12;
-// composition strings are local UI state, so a small fixed ceiling is
+// P1-08a: composition strings are local UI state, so a small fixed ceiling is
 // enough. A larger payload is rejected before allocation and never partially
 // committed.
 constexpr std::size_t kMaxImeCompositionUtf16 = 4096u;
@@ -378,10 +378,16 @@ bool MapSessionKey(WPARAM key, terminal::KeyEvent* event) noexcept
     return false;
 }
 
+// Keys that still make the tracked command line unknowable in RC-06-1.
+// Cursor movement and Delete are now applied to CommandHistory after the
+// remote input is accepted; Insert/PgUp/PgDn remain untrackable.
 bool IsHistoryLineEditingKey(WPARAM key) noexcept {
+    return key == VK_INSERT || key == VK_PRIOR || key == VK_NEXT;
+}
+
+bool IsCursorEditingKey(WPARAM key) noexcept {
     return key == VK_LEFT || key == VK_RIGHT || key == VK_HOME ||
-           key == VK_END || key == VK_DELETE || key == VK_INSERT ||
-           key == VK_PRIOR || key == VK_NEXT;
+           key == VK_END || key == VK_DELETE;
 }
 
 WPARAM RemoteMouseButtonUpMessage(terminal::MouseButton button) noexcept {
@@ -430,7 +436,7 @@ bool SameSearchSpans(const std::vector<SearchHighlightSpan>& left,
     }
     return true;
 }
-// Windows delivers one WHEEL_DELTA (120) per notch. High-resolution
+// P1-07a-2: Windows delivers one WHEEL_DELTA (120) per notch. High-resolution
 // wheels can split a notch into smaller deltas, so the remainder is retained.
 constexpr int kScrollLinesPerNotch = 3;
 
@@ -494,7 +500,7 @@ bool IsReconnectSessionState(session::SessionState state) noexcept {
            state == session::SessionState::kDisconnected;
 }
 
-// terminal reasons that keep the last screen readable. User stop has
+// P1-09a-3: terminal reasons that keep the last screen readable. User stop has
 // no read-only phase, and a start failure has no screen to preserve.
 // kRemoteClosed is only a fallback: a real clean remote exit closes the pane
 // (or its tab) before the read-only branch; if closing cannot proceed (for
@@ -545,7 +551,7 @@ void AppendUtf8(std::uint32_t codepoint, std::string* out) {
     }
 }
 
-// CopyText publishes strict UTF-8 with '\n' separators. Windows
+// P1-07b-4: CopyText publishes strict UTF-8 with '\n' separators. Windows
 // clipboard text uses CRLF, so convert after decoding rather than mutating the
 // worker/model contract. The function returns false for invalid UTF-8 and
 // leaves the output empty.
@@ -594,7 +600,7 @@ bool Utf8ToClipboardText(std::string_view utf8, std::wstring* out) {
     return true;
 }
 
-// IME results are already UTF-16. Convert them strictly to UTF-8 before
+// P1-08a: IME results are already UTF-16. Convert them strictly to UTF-8 before
 // they enter the same bounded QueueSessionInput path as WM_CHAR.
 bool WideToUtf8(std::wstring_view text, std::string* out) {
     if (out == nullptr) {
@@ -639,7 +645,7 @@ bool WideToUtf8(std::wstring_view text, std::string* out) {
     return true;
 }
 
-// strict UTF-8 to UTF-16 for remote cwd / directory query paths. Unlike
+// RC-02: strict UTF-8 to UTF-16 for remote cwd / directory query paths. Unlike
 // the clipboard variant this preserves line breaks exactly and rejects
 // malformed input.
 bool Utf8ToWideStrict(std::string_view utf8, std::wstring* out) {
@@ -704,7 +710,7 @@ std::vector<std::wstring> FilterDirectHistoryRecallEntries(
     return filtered;
 }
 
-// clipboard UTF-16 to terminal input. Remove NUL, normalize all
+// P1-07c-2: clipboard UTF-16 to terminal input. Remove NUL, normalize all
 // line endings to '\r', and replace unpaired surrogates with U+FFFD. The
 // caller receives no partial text when the 64 KiB normalized limit is hit.
 enum class ClipboardPasteResult {
@@ -833,7 +839,7 @@ bool BuildBracketedPaste(std::string_view text, std::string* out) {
     return true;
 }
 
-// map the fixed dark theme onto Windows high-contrast system roles.
+// P3-05: map the fixed dark theme onto Windows high-contrast system roles.
 // The map is intentionally role-based rather than colour-based: chrome that
 // used to be a dark surface becomes COLOR_WINDOW/BTNFACE, active surfaces
 // become COLOR_HIGHLIGHT, and all body ink becomes COLOR_WINDOWTEXT. Explicit
@@ -876,7 +882,7 @@ COLORREF HighContrastColor(COLORREF color) noexcept {
 }
 
 D2D1_COLOR_F ToD2DColor(COLORREF color, float opacity = 1.0f) {
-    // keep every custom-painted surface on the system high-contrast
+    // P3-05: keep every custom-painted surface on the system high-contrast
     // roles. The mapping is by resolved COLORREF, so it covers D2D chrome,
     // GDI chrome and the default terminal ink/paper without duplicating paint
     // conditionals in each drawing routine.
@@ -912,7 +918,7 @@ D2D1_COLOR_F RgbColor(
 }
 
 // xterm-compatible ANSI palette shared by foreground and background
-// 16 base colours, 6x6x6 colour cube, 24-step grayscale.
+// (P3-04b-1). 16 base colours, 6x6x6 colour cube, 24-step grayscale.
 D2D1_COLOR_F IndexedColor(std::uint8_t index) noexcept {
     // Blue and bright blue are lifted from the classic dark VGA values so
 // directory listings (bold ANSI blue on the dark canvas) stay legible.
@@ -941,7 +947,7 @@ D2D1_COLOR_F IndexedColor(std::uint8_t index) noexcept {
     return RgbColor(gray, gray, gray);
 }
 
-// explicit SGR colours are application-controlled, but high contrast
+// P3-05: explicit SGR colours are application-controlled, but high contrast
 // still has to keep their ink legible. Preserve a colour when it already has
 // WCAG 4.5:1 contrast against the resolved cell paper; otherwise replace only
 // the ink with black or white, whichever is farther from that paper.
@@ -981,7 +987,7 @@ void EnsureHighContrastCell(render::TextCell* target) {
                         : white;
 }
 
-// default colours resolve differently under DECSCNM (global reverse):
+// P3-04b-2: default colours resolve differently under DECSCNM (global reverse):
 // the default foreground becomes the canvas colour and the default background
 // becomes the default foreground. Explicit indexed/RGB colours never change.
 D2D1_COLOR_F ForegroundColor(
@@ -1003,9 +1009,9 @@ D2D1_COLOR_F ForegroundColor(
     }
 }
 
-// background resolves through the same palette as the foreground.
+// P3-04b-1: background resolves through the same palette as the foreground.
 // The default background sets nothing - the canvas fill already shows
-// through; every other colour resolves to a concrete fill. adds the
+// through; every other colour resolves to a concrete fill. P3-04b-2 adds the
 // DECSCNM default swap: default background fills with the default foreground,
 // while a default-foreground-as-background cell becomes the canvas under it.
 D2D1_COLOR_F BackgroundColor(
@@ -1057,7 +1063,7 @@ void ConvertScreenCell(
         // duplicate the glyph and shift the rest of the row.
         target->cluster.clear();
     }
-    // cell-level SGR 7/27 swaps the two colour descriptors before
+    // P3-04b-2: cell-level SGR 7/27 swaps the two colour descriptors before
     // resolution; DECSCNM then swaps how the default colours resolve. The
     // order is fixed so reverse + DECSCNM cancels out for default cells.
     const terminal::Color& foreground =
@@ -1104,7 +1110,7 @@ struct CompositionWidthBinding {
     const render::FontMetrics* metrics = nullptr;
 };
 
-// natural font advance is the primary width source. A cluster that is
+// P1-08b: natural font advance is the primary width source. A cluster that is
 // wider than 1.5 cell widths occupies two grid columns; a shaping failure
 // returns 0 so the pure model uses the Unicode East Asian fallback.
 unsigned ResolveCompositionWidth(
@@ -1280,12 +1286,12 @@ AppWindow::AppWindow(
       ime_(std::move(ime)) {
     shell_metrics_ = ComputeShellMetrics(dpi_);
     text_chain_.Initialize();
-    // RebuildCellMetrics can throw from the font-family copy in
+    // AUD-01b: RebuildCellMetrics can throw from the font-family copy in
     // RebuildGdiGridFont. Do it before creating raw GDI font handles so a
     // failed construction cannot leak text_font_.
     RebuildCellMetrics();
     RebuildTextFont();
-    // keep one default tab alive even before StartSession. This
+    // P2-01a-3: keep one default tab alive even before StartSession. This
     // preserves the no-session UI state and gives every session field a stable
     // tab owner; Create() retries if this allocation fails.
     try {
@@ -1332,7 +1338,28 @@ bool AppWindow::PaneViewMatchesGrid(
     return true;
 }
 
+// Reports whether the active tab's stored snapshot still matches the grid it
+// would be drawn on. A hidden primary pane (an extra pane is maximized) has no
+// visible grid to compare against, so it is treated as matching; the only
+// caller (RestoreActiveTabView) uses the result solely to decide whether the
+// snapshot can be kept instead of discarded.
 bool AppWindow::ActiveTabViewMatchesGrid() const noexcept {
+    if (active_tab_ != nullptr) {
+        if (const TabPaneSet* set = FindTabPaneSet(active_tab_->id)) {
+            if (set->pane_layout.valid) {
+                const PaneLayoutEntry* entry =
+                    set->pane_layout.Find(active_tab_->id);
+                if (entry == nullptr) {
+                    // Primary pane is hidden (an extra pane is maximized):
+                    // its snapshot is not rendered and keeps its own grid.
+                    return true;
+                }
+                if (entry->grid.valid) {
+                    return PaneViewMatchesGrid(Session(), entry->grid);
+                }
+            }
+        }
+    }
     return PaneViewMatchesGrid(Session(), grid_layout_);
 }
 
@@ -1343,11 +1370,12 @@ void AppWindow::RestoreActiveTabView() noexcept {
         Session().has_screen_snapshot = false;
         Session().cursor.visible = false;
         Session().selection.Clear();
+        Session().selection_alternate = false;
         Session().missing_glyph_prompt = false;
         ResetSelectionDrag();
     }
 
-    // a background tab's extra panes kept their old-size
+    // P4-07 P3-3: a background tab's extra panes kept their old-size
     // snapshots while the window/font/DPI changed. Activation rebuilds every
     // pane's layout first, so discard any extra-pane view that no longer
     // matches its own grid before the first catch-up frame arrives.
@@ -1408,7 +1436,7 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
         return true;
     }
 
-    // take the old worker to background before the active pointer
+    // P2-06c-2: take the old worker to background before the active pointer
     // moves. The window must never expose two presentation-active workers.
     if (active_tab_ != nullptr && active_tab_->worker != nullptr) {
         active_tab_->worker->SetPresentationActive(false);
@@ -1416,9 +1444,12 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
 
     // The click is a new user intent. Cancel any old-tab drag/composition
     // before swapping the active pointer so no capture or IME preview follows
-    // the old session. Probe state is focus/tab scoped; the new
+    // the old session. RC-05-2: probe state is focus/tab scoped; the new
     // focused pane starts with a clean slot and probes again only if eligible.
     if (SessionTab* old_focused = FocusedSessionPane()) {
+        if (old_focused->selection_alternate) {
+            ClearSelectionForPane(old_focused);
+        }
         ClearTmuxProbeStateForPane(old_focused);
     }
     StopTmuxProbeTimer(hwnd_);
@@ -1444,7 +1475,7 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
     }
 
     active_tab_ = target;
-    // the target tab's primary pane drives grid_layout_ before
+    // P4-07 P2-1: the target tab's primary pane drives grid_layout_ before
     // RestoreActiveTabView checks whether its retained snapshot still matches.
     try {
         if (TabPaneSet* set = FindTabPaneSet(target->id)) {
@@ -1471,7 +1502,7 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
     RestoreActiveTabView();
     try {
         SyncSessionGrid(hwnd_);
-        // a background tab may have retained a final frame while
+        // P2-06c-2: a background tab may have retained a final frame while
         // read-only. Drain it after active=true; read-only remains no-input.
         if (!Session().stop_pending && Session().worker != nullptr) {
             DrainSessionFrame();
@@ -1483,7 +1514,7 @@ bool AppWindow::SetActiveSessionTab(SessionTab* target) noexcept {
     RefreshTmuxProbeScheduling(hwnd_, true);
     UpdateMenuState(menu_);
     InvalidateStatusBar();
-    // keep the active tab in the scrolled viewport. This covers
+    // P2-01b-5b: keep the active tab in the scrolled viewport. This covers
     // clicking a tab, Ctrl-style programmatic switches, and test preparation.
     EnsureActiveTabVisible();
     if (hwnd_ != nullptr) {
@@ -1523,7 +1554,7 @@ bool AppWindow::HandleTabStripMouseDown(HWND hwnd, int x, int y) noexcept {
     }
     bool scroll_right = false;
     if (HitTestTabScrollButton(x, y, &scroll_right)) {
-        // the edge buttons share the same press/release ownership as
+        // P2-01b-5b: the edge buttons share the same press/release ownership as
         // a tab click so the release cannot leak into canvas selection.
         ScrollTabStripBy(scroll_right ? 1 : -1);
         SetFocus(hwnd);
@@ -1532,7 +1563,7 @@ bool AppWindow::HandleTabStripMouseDown(HWND hwnd, int x, int y) noexcept {
         return true;
     }
     if (HitTestNewSessionButton(x, y)) {
-        // the + control stays visible but is disabled at the
+        // P2-06c-1: the + control stays visible but is disabled at the
         // live-worker cap. A closing window still consumes the click without
         // taking focus, capture or mutating sessions.
         if (!CanCreateSessionTab()) {
@@ -1542,7 +1573,7 @@ bool AppWindow::HandleTabStripMouseDown(HWND hwnd, int x, int y) noexcept {
             SetEditStatus(kLiveSessionCapacityStatus);
             return true;
         }
-        // collect connection info first; the tab is published only
+        // P4-07 P4-2: collect connection info first; the tab is published only
         // after the dialog is accepted and the worker has started. Arm
         // focus/capture before the modal so activation loss (or the dialog's
         // own capture) clears suppression instead of installing a capture that
@@ -1920,7 +1951,7 @@ std::size_t AppWindow::LiveSessionCount() const noexcept {
 }
 
 bool AppWindow::CanStartNewSession() const noexcept {
-    // the cap is on workers, not tabs. A failed, read-only or
+    // P2-06c-1: the cap is on workers, not tabs. A failed, read-only or
     // closing tab keeps its worker and therefore its slot until removal.
     return CanCreateSessionTab() &&
            LiveSessionCount() < session::kMaxLiveSessions;
@@ -1936,7 +1967,7 @@ bool AppWindow::NewSessionTab() noexcept {
         tab->SetNotifyTarget(hwnd_);
         SessionTab* raw = tab.get();
         tabs_.push_back(std::move(tab));
-        // every published tab owns a single-leaf TabGroup
+        // P4-07 P1-2: every published tab owns a single-leaf TabGroup
         // initialized with its stable tab id as the primary pane id.
         EnsureTabPaneSet(raw);
         SetActiveSessionTab(raw);
@@ -1998,7 +2029,7 @@ bool AppWindow::ConfirmCloseSessionTab(HWND hwnd,
     return result == IDOK;
 }
 
-// a paste is confirmed only when the normalized text can change what
+// P3-03b-2: a paste is confirmed only when the normalized text can change what
 // the remote command line does without the user seeing it: multiple lines, or
 // control characters that are not bracketed payload. The default button is No
 // so a stray Enter or a closed dialog never pastes.
@@ -2060,7 +2091,7 @@ bool AppWindow::RequestCloseSessionTab(std::uint32_t id, bool confirm) noexcept 
     if (confirm && !ConfirmCloseSessionTab(hwnd_, *tab)) {
         return false;
     }
-    // the confirmation modal pumps messages that can reset this tab
+    // AUD-09: the confirmation modal pumps messages that can reset this tab
     // in place or close it; only the re-resolved pointer may be mutated.
     tab = FindSessionTab(id);
     if (tab == nullptr || tab->closing || window_close_pending_) {
@@ -2116,7 +2147,7 @@ bool AppWindow::RequestCloseSessionTab(std::uint32_t id, bool confirm) noexcept 
         if (post_close) {
             window_close_fallback_pending_ = false;
         } else {
-            // the posted close is lost; arm the close timer so the
+            // FULL-04: the posted close is lost; arm the close timer so the
             // fallback runs after this close request unwinds.
             window_close_fallback_pending_ = true;
             (void)EnsureCloseTimer(hwnd_);
@@ -2452,7 +2483,7 @@ void AppWindow::RemoveSessionTab(HWND hwnd, SessionTab* tab) noexcept {
             StopTmuxProbeTimer(hwnd);
         }
     }
-    // 12: the stop/retry timers are window-owned; dropping this tab
+    // AUD-11/12: the stop/retry timers are window-owned; dropping this tab
     // only removes its demand, never another tab's armed timer.
     tab->close_timer_active = false;
     tab->input_retry_timer_active = false;
@@ -2469,7 +2500,7 @@ void AppWindow::RemoveSessionTab(HWND hwnd, SessionTab* tab) noexcept {
     }
     SyncSessionCloseTimer(hwnd);
     SyncInputRetryTimer(hwnd);
-    // once a worker slot is released, do not leave the stale
+    // P2-06c-1: once a worker slot is released, do not leave the stale
     // capacity warning that the user just resolved.
     if (LiveSessionCount() < session::kMaxLiveSessions &&
         edit_status_ == kLiveSessionCapacityStatus) {
@@ -2930,6 +2961,11 @@ AppWindow::~AppWindow() {    // Stop the observer before the HWND and the window
 
 #ifdef SUTTY_D2D_TEST_HOOKS
 void AppWindow::OpenSearchForTesting(std::wstring query) {
+    if (SessionTab* focused = FocusedSessionPane()) {
+        if (focused->selection_alternate) {
+            ClearSelectionForPane(focused);
+        }
+    }
     search_visible_ = true;
     search_pane_id_ =
         active_tab_ != nullptr ? ActiveFocusedPaneId() : 0;
@@ -2990,7 +3026,7 @@ bool AppWindow::Create(int show_command) {
         return false;
     }
     RefreshHighContrast();
-    // Create owns the window, menu and accelerator handles. Re-entering
+    // SUT-18: Create owns the window, menu and accelerator handles. Re-entering
     // after any of them exists would overwrite the old handles and leak GDI and
     // USER objects. A failure before they are created leaves all of them null,
     // and that path may be retried on the same instance.
@@ -3008,7 +3044,7 @@ bool AppWindow::Create(int show_command) {
             return false;
         }
     }
-    // without a monospace metric source there is no
+    // SUT-31 / ADR-016 §5: without a monospace metric source there is no
     // meaningful terminal grid. Fail before creating any window, menu,
     // renderer or session resources so the user sees one actionable error.
     if (!text_chain_.ready() || !cell_metrics_.valid) {
@@ -3077,7 +3113,7 @@ bool AppWindow::Create(int show_command) {
     }
     menu_attached_ = true;
 
-    // a lost PostMessage must not leave the mailbox undrained. The timer
+    // R-01: a lost PostMessage must not leave the mailbox undrained. The timer
     // is intentionally low-frequency because it only covers notification
     // delivery failure; normal wakes still drive the UI immediately.
     bool drain_timer_armed = false;
@@ -3140,7 +3176,7 @@ LRESULT CALLBACK AppWindow::WindowProc(
     LPARAM lparam) {
     AppWindow* self = nullptr;
     if (message == WM_NCCREATE) {
-        // a malformed WM_NCCREATE (null lparam) must not be
+        // SUT-24: a malformed WM_NCCREATE (null lparam) must not be
         // dereferenced; refuse NC creation instead of falling through.
         const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
         if (create == nullptr) {
@@ -3177,9 +3213,10 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         return 0;
     case WM_SIZE:
         if (wparam != SIZE_MINIMIZED) {
-            // a composition anchor is client/grid-relative. Reflowing
+            // P1-08a: a composition anchor is client/grid-relative. Reflowing
             // the grid invalidates it, so cancel before the layout changes.
             CancelImeComposition();
+            EndDividerDrag();
             UpdateLayout(hwnd);
             // The renderer target follows the client size even when the grid
             // rebuild failed; the next WM_SIZE can retry the text snapshot.
@@ -3379,7 +3416,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         ++ime_char_count_;
         return 0;
     case WM_IME_SETCONTEXT:
-        // when the D2D path can present the inline overlay, suppress
+        // P1-08b: when the D2D path can present the inline overlay, suppress
         // only the system composition window. Candidate UI stays enabled and
         // GDI fallback keeps the default system composition window.
         if (wparam != FALSE && ime_ != nullptr && d2d_enabled_ &&
@@ -3387,8 +3424,31 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             lparam &= ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW);
         }
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    case WM_SETCURSOR: {
+        if (LOWORD(lparam) == HTCLIENT) {
+            if (divider_drag_active_) {
+                SetCursor(LoadCursorW(nullptr, divider_drag_axis_ ==
+                                                   SplitAxis::kColumns
+                                                   ? IDC_SIZEWE
+                                                   : IDC_SIZENS));
+                return TRUE;
+            }
+            POINT pt{};
+            if (GetCursorPos(&pt) && ScreenToClient(hwnd, &pt) &&
+                ActiveDividerAtPoint(pt.x, pt.y) != nullptr) {
+                const PaneDividerInfo* info =
+                    ActiveDividerAtPoint(pt.x, pt.y);
+                SetCursor(LoadCursorW(nullptr, info->axis ==
+                                                   SplitAxis::kColumns
+                                                   ? IDC_SIZEWE
+                                                   : IDC_SIZENS));
+                return TRUE;
+            }
+        }
+        return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
     case WM_LBUTTONDBLCLK: {
-        // the second press replaces WM_LBUTTONDOWN. Tabs and the
+        // P3-02b-1: the second press replaces WM_LBUTTONDOWN. Tabs and the
         // scrollbar keep ownership; a remote mouse click must be re-sent as a
         // fresh press so mouse-aware applications see both clicks.
         ResetCommandClick();
@@ -3418,9 +3478,35 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             left_click_sequence_.Reset();
             return 0;
         }
+        if (ControlPressed() && !ShiftPressed() && !AltPressed()) {
+            SessionTab* focused = FocusedSessionPane();
+            if (focused != nullptr && focused->tmux_compat_enabled &&
+                focused->alt_screen) {
+                if (BeginTmuxCtrlClickPositioning(x, y)) {
+                    left_click_sequence_.Reset();
+                    return 0;
+                }
+                if (!RemoteMouseReportingAllowed()) {
+                    left_click_sequence_.Reset();
+                    return 0;
+                }
+            }
+        }
         if (RemoteMouseReportingAllowed() && !ShiftPressed() && !AltPressed()) {
             left_click_sequence_.Reset();
             if (HandleRemoteMouseButton(true, WM_LBUTTONDOWN, x, y)) {
+                return 0;
+            }
+        }
+        if (SessionTab* focused = FocusedSessionPane()) {
+            if (!ShiftPressed() && !AltPressed() &&
+                TmuxAltPlainClickPositioningAllowedForPane(*focused)) {
+                // RC-06-4: mouse-off double click still prioritizes local
+                // command-line cursor positioning over word selection.
+                left_click_sequence_.Reset();
+                if (HandleSelectionMouseDown(x, y)) {
+                    ArmCommandClick(focused, x, y, false);
+                }
                 return 0;
             }
         }
@@ -3437,14 +3523,11 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
                 }
             }
         } else if (HandleSelectionMouseDown(x, y)) {
-            // A rapid second click in the tmux alternate screen is
+            // RC-05-4: a rapid second click in the tmux alternate screen is
             // a fresh cursor-positioning press, not a local word selection.
             // Mirror the single-click pending state for the following release.
             if (SessionTab* focused = FocusedSessionPane()) {
-                command_click_pending_ = true;
-                command_click_pane_id_ = focused->id;
-                command_click_x_ = x;
-                command_click_y_ = y;
+                ArmCommandClick(focused, x, y, false);
             }
             return 0;
         } else {
@@ -3455,7 +3538,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
     case WM_LBUTTONDOWN:
     case WM_MBUTTONDOWN:
     case WM_RBUTTONDOWN: {
-        // a click is a new user intent. Drop the composition before
+        // P1-08d-1: a click is a new user intent. Drop the composition before
         // the scrollbar, remote mouse or selection paths can consume it.
         if (message == WM_LBUTTONDOWN) {
             history_popup_swallow_next_double_click_ = false;
@@ -3475,7 +3558,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             left_click_sequence_.Reset();
             return 0;
         }
-        // the tab strip owns left clicks before the canvas
+        // P2-01b-2/P2-01b-3: the tab strip owns left clicks before the canvas
         // controls, including the new-tab and close buttons.
         if (message == WM_LBUTTONDOWN &&
             HandleTabStripMouseDown(hwnd, GET_X_LPARAM(lparam),
@@ -3489,6 +3572,14 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             left_click_sequence_.Reset();
             return 0;
         }
+        // RC-06-6b: divider drag owns the press before pane focus and
+        // terminal/remote-mouse paths see it.
+        if (message == WM_LBUTTONDOWN &&
+            BeginDividerDrag(GET_X_LPARAM(lparam),
+                             GET_Y_LPARAM(lparam))) {
+            left_click_sequence_.Reset();
+            return 0;
+        }
         if (message == WM_LBUTTONDOWN) {
             if (SessionTab* pane =
                     PaneAtClientPoint(GET_X_LPARAM(lparam),
@@ -3496,12 +3587,28 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
                 SetFocusedPane(pane->id);
             }
         }
-        // the scrollbar owns this click before both mouse
+        // P1-07a-3/F-04: the scrollbar owns this click before both mouse
         // reporting and selection hit-testing.
         if (HandleScrollbarMouseDown(
                 message, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
             left_click_sequence_.Reset();
             return 0;
+        }
+        if (message == WM_LBUTTONDOWN &&
+            ControlPressed() && !ShiftPressed() && !AltPressed()) {
+            SessionTab* focused = FocusedSessionPane();
+            if (focused != nullptr && focused->tmux_compat_enabled &&
+                focused->alt_screen) {
+                if (BeginTmuxCtrlClickPositioning(
+                        GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
+                    left_click_sequence_.Reset();
+                    return 0;
+                }
+                if (!RemoteMouseReportingAllowed()) {
+                    left_click_sequence_.Reset();
+                    return 0;
+                }
+            }
         }
         terminal::TextPoint click_cell;
         unsigned click_count = 0;
@@ -3528,6 +3635,22 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             (void)SelectLineAt(click_cell);
             return 0;
         }
+        if (message == WM_LBUTTONDOWN && AltPressed() && !ShiftPressed()) {
+            SessionTab* focused = FocusedSessionPane();
+            if (focused != nullptr && TmuxAltScreenForPane(*focused) &&
+                TmuxAltPlainClickPositioningAllowedForPane(*focused)) {
+                // RC-06-4: Alt+left never starts block selection on the tmux
+                // alternate screen; a plain click still places the cursor when
+                // local positioning is allowed (mouse off).
+                if (HitTestGridCell(GET_X_LPARAM(lparam),
+                                    GET_Y_LPARAM(lparam), false, nullptr)) {
+                    left_click_sequence_.Reset();
+                    ArmCommandClick(focused, GET_X_LPARAM(lparam),
+                                    GET_Y_LPARAM(lparam), false);
+                }
+                return 0;
+            }
+        }
         if (HandleRemoteMouseButton(true, message, GET_X_LPARAM(lparam),
                                     GET_Y_LPARAM(lparam))) {
             return 0;
@@ -3540,10 +3663,8 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             // extending an existing selection; Alt+drag keeps block selection.
             if (!ShiftPressed()) {
                 if (SessionTab* focused = FocusedSessionPane()) {
-                    command_click_pending_ = true;
-                    command_click_pane_id_ = focused->id;
-                    command_click_x_ = GET_X_LPARAM(lparam);
-                    command_click_y_ = GET_Y_LPARAM(lparam);
+                    ArmCommandClick(focused, GET_X_LPARAM(lparam),
+                                    GET_Y_LPARAM(lparam), false);
                 }
             }
             return 0;
@@ -3551,6 +3672,11 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
     case WM_MOUSEMOVE:
+        if (divider_drag_active_) {
+            UpdateDividerDrag(GET_X_LPARAM(lparam),
+                              GET_Y_LPARAM(lparam));
+            return 0;
+        }
         if (search_drag_active_) {
             HandleSearchMouseMove(GET_X_LPARAM(lparam),
                                   GET_Y_LPARAM(lparam));
@@ -3574,6 +3700,9 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             CancelCommandClickIfDragged(GET_X_LPARAM(lparam),
                                            GET_Y_LPARAM(lparam));
         }
+        if (tmux_ctrl_click_active_) {
+            return 0;
+        }
         if (HandleSelectionMouseMove(
                 GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
             return 0;
@@ -3586,7 +3715,27 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
     case WM_LBUTTONUP:
     case WM_MBUTTONUP:
     case WM_RBUTTONUP:
+        if (message == WM_LBUTTONUP && divider_drag_active_) {
+            UpdateDividerDrag(GET_X_LPARAM(lparam),
+                              GET_Y_LPARAM(lparam));
+            EndDividerDrag();
+            left_click_sequence_.Reset();
+            return 0;
+        }
         if (message == WM_LBUTTONUP && HandleSearchMouseUp(hwnd)) {
+            return 0;
+        }
+        if (message == WM_LBUTTONUP && tmux_ctrl_click_active_) {
+            SessionTab* pane = FocusedSessionPane();
+            if (pane != nullptr && pane->id == tmux_ctrl_click_pane_id_) {
+                (void)TryCompleteCommandClick(
+                    pane, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+            }
+            ClearTmuxCtrlClickGesture();
+            ResetCommandClick();
+            if (GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
             return 0;
         }
         if (const SessionTab* drag_pane = DraggingScrollbarPane()) {
@@ -3631,17 +3780,19 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         tab_click_suppress_ = false;
         tab_right_pending_ = false;
         tab_right_target_id_ = 0;
+        ClearTmuxCtrlClickGesture();
         ResetCommandClick();
         if (!preserve_click_sequence_on_capture_change_) {
             left_click_sequence_.Reset();
         }
         preserve_click_sequence_on_capture_change_ = false;
         ResetScrollbarDrag();
+        EndDividerDrag();
         CancelSelectionDrag();
         ReleaseRemoteMouse();
         return 0;
     case WM_MOUSEWHEEL:
-        // the pointer position decides ownership. Over the tab strip,
+        // P2-01b-5b: the pointer position decides ownership. Over the tab strip,
         // plain wheel scrolls tabs; Ctrl+wheel is left to the existing routing.
         if (HandleTabStripWheel(wparam, lparam, false)) {
             return 0;
@@ -3680,7 +3831,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         if (search_visible_ && HandleSearchKeyDown(hwnd, wparam)) {
             return 0;
         }
-        // Ctrl+Plus/Minus are app-level font shortcuts and must work
+        // P3-05: Ctrl+Plus/Minus are app-level font shortcuts and must work
         // even while the IME owns a composition; HandleCommand cancels it.
         if (HandleFontShortcut(hwnd, wparam)) {
             return 0;
@@ -3698,7 +3849,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         }
         return DefWindowProcW(hwnd, message, wparam, lparam);
     case WM_SYSCHAR: {
-        // Alt+letter is terminal Meta input (ESC+char), not a menu
+        // AUD-25: Alt+letter is terminal Meta input (ESC+char), not a menu
         // mnemonic or a beep. System combinations (Alt+Space, Alt+Enter) and
         // AltGr (Ctrl+Alt) keep the default handling; Alt+F4 is diverted in
         // WM_SYSKEYDOWN before TranslateMessage can post WM_SYSCHAR.
@@ -3738,7 +3889,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
                 static_cast<std::uintptr_t>(lparam)));
         return 0;
     case WM_INPUTLANGCHANGE:
-        // the input method changed, so the old composition context
+        // P1-08d-1: the input method changed, so the old composition context
         // cannot be committed reliably. Cancel before the system switches.
         CancelImeComposition();
         return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -3751,6 +3902,10 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         // deactivation path that does not deliver WM_KILLFOCUS first.
         if (LOWORD(wparam) == WA_INACTIVE) {
             UnregisterFontHotkeys(hwnd);
+            if (history_popup_manual_session_) {
+                history_popup_manual_session_ = false;
+                HideHistoryPopup();
+            }
         } else {
             RegisterFontHotkeys(hwnd);
         }
@@ -3761,14 +3916,18 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         // preview before the input method tears down its own context.
         UnregisterFontHotkeys(hwnd);
         CancelImeComposition();
+        if (history_popup_manual_session_) {
+            history_popup_manual_session_ = false;
+            HideHistoryPopup();
+        }
         UpdateCursorBlink();
         return DefWindowProcW(hwnd, message, wparam, lparam);
     case WM_SETTINGCHANGE:
-        // RefreshDpi owns layout/size/invalidate so one settings change
-        // does not lay out or resize the renderer twice. adds the
+        // SUT-26: RefreshDpi owns layout/size/invalidate so one settings change
+        // does not lay out or resize the renderer twice. P3-05 adds the
         // high-contrast bit as an independent repaint trigger.
         if (wparam == SPI_SETHIGHCONTRAST) {
-            // lParam carries the updated HIGHCONTRAST structure for
+            // P3-05a-2: lParam carries the updated HIGHCONTRAST structure for
             // this broadcast. Read it in place instead of calling
             // SPI_GETHIGHCONTRAST: the broadcaster still holds the system
             // settings lock while windows synchronously handle this message,
@@ -3813,7 +3972,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         }
         return 0;
     case WM_DISPLAYCHANGE:
-        // a display change is the low-frequency event that may revive a
+        // SUT-19: a display change is the low-frequency event that may revive a
         // renderer parked in kUnavailable; WM_PAINT never retries on its own.
         RecoverD2D(hwnd);
         return 0;
@@ -3829,7 +3988,7 @@ LRESULT AppWindow::HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
         OnPaint(hwnd);
         return 0;
     case WM_CLOSE:
-        // the window may own several workers. Stop all of them and
+        // P2-01b-3: the window may own several workers. Stop all of them and
         // destroy the HWND only after every tab reaches a terminal state.
         BeginWindowClose(hwnd);
         return 0;
@@ -3896,7 +4055,7 @@ void AppWindow::UpdateLayout(HWND hwnd) {
             dpi_,
             search_visible_);
         UpdateGridLayout();
-        // viewport width changes the number of fit slots. Clamp the
+        // P2-01b-5b: viewport width changes the number of fit slots. Clamp the
         // scroll cursor first, then bring the active tab back into view if the
         // resize clipped it.
         ClampTabStripScroll();
@@ -3926,7 +4085,7 @@ unsigned AppWindow::LayoutCellWidth() const noexcept {
     if (cell_metrics_.valid) {
         return cell_metrics_.cell_width;
     }
-    // explicit fallback: keep the placeholder if the DWrite
+    // P1-04a explicit fallback: keep the P1-03 placeholder if the DWrite
     // chain cannot provide a metric font, so the shell still lays out.
     return static_cast<unsigned>(
         std::max(0, dpi_.ScaleDipX(render::kPlaceholderCellWidthDip)));
@@ -3946,8 +4105,21 @@ bool AppWindow::RebuildPaneLayoutForSet(TabPaneSet* set,
     if (set == nullptr || set->group == nullptr) {
         return false;
     }
-    PaneLayout next = ComputePaneLayout(layout_.canvas, set->group->tree(),
-                                        dpi_, cell_width, cell_height);
+    PaneTree& tree = set->group->tree();
+    if (set->maximized_pane_id != 0 &&
+        (tree.pane_count() <= 1 ||
+         !tree.Contains(set->maximized_pane_id))) {
+        set->maximized_pane_id = 0;
+    }
+    PaneLayout next;
+    if (set->maximized_pane_id != 0) {
+        PaneTree maximized_tree(set->maximized_pane_id);
+        next = ComputePaneLayout(layout_.canvas, maximized_tree, dpi_,
+                                 cell_width, cell_height);
+    } else {
+        next = ComputePaneLayout(layout_.canvas, tree, dpi_, cell_width,
+                                 cell_height);
+    }
     const bool valid = next.valid;
     set->pane_layout = std::move(next);
     return valid;
@@ -3976,10 +4148,22 @@ void AppWindow::RefreshActivePaneGridFromLayout() noexcept {
         return;
     }
     const PaneLayoutEntry* entry = set->pane_layout.Find(active_tab_->id);
-    if (entry == nullptr || !entry->grid.valid) {
-        return;
+    render::GridLayout next = render::ComputeGridLayout(
+        layout_.canvas, LayoutCellWidth(), LayoutCellHeight());
+    if (entry != nullptr && entry->grid.valid) {
+        next = entry->grid;
+    } else if (set->pane_layout.entries.size() == 1 &&
+               set->pane_layout.entries[0].grid.valid) {
+        // An extra pane is maximized: RebuildPaneLayoutForSet builds a
+        // single-node PaneTree, so ComputePaneLayout always yields exactly
+        // this one entry; this branch is the normal maximized-extra-pane path
+        // and reflects the single visible entry's grid rather than leaving
+        // the previous tab's grid_layout_ in place. `next` keeps the
+        // whole-canvas ComputeGridLayout value above only as a defensive
+        // fallback for a valid layout whose single entry has no usable grid.
+        next = set->pane_layout.entries[0].grid;
     }
-    grid_layout_ = entry->grid;
+    grid_layout_ = next;
     grid_damage_valid_ = grid_damage_.Reset(grid_layout_.rows);
     if (grid_damage_valid_) {
         grid_damage_.MarkAll();
@@ -4081,9 +4265,12 @@ std::uint32_t AppWindow::ActiveFocusedPaneId() const noexcept {
 void AppWindow::CancelFocusScopedOperations() noexcept {
     // Focus transfer ends operations scoped to the previous focused pane.
     // Cancel them before changing the target so the old pane still owns its
-    // invalidation anchor and drag/capture state. Probe state is also
+    // invalidation anchor and drag/capture state. RC-05-2: probe state is also
     // focus-scoped and must fail closed immediately.
     if (SessionTab* old_focused = FocusedSessionPane()) {
+        if (old_focused->selection_alternate) {
+            ClearSelectionForPane(old_focused);
+        }
         ClearTmuxProbeStateForPane(old_focused);
     }
     StopTmuxProbeTimer(hwnd_);
@@ -4091,6 +4278,7 @@ void AppWindow::CancelFocusScopedOperations() noexcept {
     CancelImeComposition();
     CancelSelectionDrag();
     EndScrollbarDrag();
+    EndDividerDrag();
     StopSelectionAutoScroll();
     if (search_visible_) {
         CloseSearch(hwnd_, false);
@@ -4124,6 +4312,10 @@ bool AppWindow::SetFocusedPane(std::uint32_t pane_id) noexcept {
         !set->group->tree().Contains(pane_id)) {
         return false;
     }
+    if (set->maximized_pane_id != 0 &&
+        pane_id != set->maximized_pane_id) {
+        return false;
+    }
     SessionTab* target =
         pane_id == active_tab_->id ? active_tab_ : set->FindPane(pane_id);
     if (target == nullptr || target->pane_retired) {
@@ -4148,6 +4340,242 @@ SessionTab* AppWindow::PaneAtClientPoint(int x, int y) noexcept {
         }
     }
     return nullptr;
+}
+
+bool AppWindow::pane_maximized_for_testing() const noexcept {
+    const TabPaneSet* set =
+        active_tab_ == nullptr ? nullptr : FindTabPaneSet(active_tab_->id);
+    return set != nullptr && set->maximized_pane_id != 0;
+}
+
+std::uint32_t AppWindow::pane_maximized_pane_id_for_testing() const noexcept {
+    const TabPaneSet* set =
+        active_tab_ == nullptr ? nullptr : FindTabPaneSet(active_tab_->id);
+    return set == nullptr ? 0 : set->maximized_pane_id;
+}
+
+bool AppWindow::CanTogglePaneMaximize() const noexcept {
+    if (hwnd_ == nullptr || modal_depth_ > 0 || window_close_pending_) {
+        return false;
+    }
+    const SessionTab* primary = active_tab_;
+    if (primary == nullptr || primary->id == 0 || primary->closing) {
+        return false;
+    }
+    const TabPaneSet* set = FindTabPaneSet(primary->id);
+    return set != nullptr && set->group != nullptr && set->group->valid() &&
+           set->group->tree().pane_count() > 1;
+}
+
+void AppWindow::ApplyPaneLayoutAfterMaximizeChange() noexcept {
+    if (active_tab_ == nullptr) {
+        return;
+    }
+    TabPaneSet* set = FindTabPaneSet(active_tab_->id);
+    if (set == nullptr || set->group == nullptr) {
+        return;
+    }
+    (void)RebuildPaneLayoutForSet(set, LayoutCellWidth(), LayoutCellHeight());
+    if (hwnd_ != nullptr) {
+        try {
+            UpdateLayout(hwnd_);
+            SyncSessionGrid(hwnd_);
+        } catch (...) {
+        }
+    }
+    RefreshActivePaneGridFromLayout();
+    RefreshSelectionSpans();
+    UpdateMenuState(menu_);
+    if (hwnd_ != nullptr) {
+        InvalidateStatusBar();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void AppWindow::RefreshActivePaneLayoutVisibility() noexcept {
+    if (active_tab_ == nullptr) {
+        return;
+    }
+    TabPaneSet* set = FindTabPaneSet(active_tab_->id);
+    if (set == nullptr || !set->pane_layout.valid) {
+        return;
+    }
+    const auto refresh = [this, set](SessionTab* pane) {
+        if (pane == nullptr) {
+            return;
+        }
+        const bool hidden = set->pane_layout.Find(pane->id) == nullptr;
+        const bool was_hidden = pane->layout_hidden;
+        pane->layout_hidden = hidden;
+        if (!was_hidden || hidden || pane->worker == nullptr) {
+            return;
+        }
+        // CR25-I1: the pane missed every frame while hidden. Ask the worker
+        // for a full repaint with the same activation transition a background
+        // tab uses, then drain whatever is ready right away; the forced full
+        // frame is published asynchronously and applied by the next wake-up.
+        pane->worker->SetPresentationActive(false);
+        pane->worker->SetPresentationActive(true);
+        try {
+            DrainSessionFrameForPane(pane);
+        } catch (...) {
+        }
+    };
+    refresh(active_tab_);
+    for (const std::unique_ptr<SessionTab>& extra : set->extra_panes) {
+        if (extra != nullptr) {
+            refresh(extra.get());
+        }
+    }
+}
+
+bool AppWindow::TogglePaneMaximize() noexcept {
+    if (!CanTogglePaneMaximize()) {
+        return false;
+    }
+    TabPaneSet* set = FindTabPaneSet(active_tab_->id);
+    if (set == nullptr || set->group == nullptr) {
+        return false;
+    }
+    EndDividerDrag();
+    CancelSelectionDrag();
+    EndScrollbarDrag();
+    if (set->maximized_pane_id != 0) {
+        set->maximized_pane_id = 0;
+    } else {
+        set->maximized_pane_id = set->group->tree().focused_pane_id();
+    }
+    ApplyPaneLayoutAfterMaximizeChange();
+    return true;
+}
+
+const PaneDividerInfo* AppWindow::ActiveDividerAtPoint(int x,
+                                                       int y) const noexcept {
+    if (active_tab_ == nullptr) {
+        return nullptr;
+    }
+    const TabPaneSet* set = FindTabPaneSet(active_tab_->id);
+    if (set == nullptr || set->group == nullptr ||
+        set->maximized_pane_id != 0 || !set->pane_layout.valid) {
+        return nullptr;
+    }
+    const int slop =
+        std::max(1, static_cast<int>(dpi_.ScaleDipX(kPaneDividerHitSlopDip)));
+    for (const PaneDividerInfo& info : set->pane_layout.divider_infos) {
+        if (info.axis == SplitAxis::kColumns) {
+            if (x >= info.rect.left - slop &&
+                x < info.rect.right + slop && y >= info.rect.top &&
+                y < info.rect.bottom) {
+                return &info;
+            }
+        } else {
+            if (y >= info.rect.top - slop &&
+                y < info.rect.bottom + slop && x >= info.rect.left &&
+                x < info.rect.right) {
+                return &info;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool AppWindow::BeginDividerDrag(int x, int y) noexcept {
+    if (hwnd_ == nullptr || modal_depth_ > 0 || window_close_pending_) {
+        return false;
+    }
+    const PaneDividerInfo* info = ActiveDividerAtPoint(x, y);
+    if (info == nullptr || active_tab_ == nullptr) {
+        return false;
+    }
+    ResetCommandClick();
+    CancelSelectionDrag();
+    EndScrollbarDrag();
+    divider_drag_active_ = true;
+    divider_drag_tab_id_ = active_tab_->id;
+    divider_drag_path_bits_ = info->path_bits;
+    divider_drag_path_depth_ = info->path_depth;
+    divider_drag_axis_ = info->axis;
+    divider_drag_parent_ = info->parent_rect;
+    divider_drag_thickness_ = std::max(1, info->thickness);
+    divider_drag_grab_px_ =
+        info->axis == SplitAxis::kColumns ? x - info->rect.left
+                                          : y - info->rect.top;
+    divider_drag_last_ratio_ = info->ratio_permille;
+    SetCapture(hwnd_);
+    return true;
+}
+
+void AppWindow::UpdateDividerDrag(int x, int y) noexcept {
+    if (!divider_drag_active_ || hwnd_ == nullptr) {
+        return;
+    }
+    TabPaneSet* set = FindTabPaneSet(divider_drag_tab_id_);
+    if (set == nullptr || set->group == nullptr ||
+        set->maximized_pane_id != 0) {
+        EndDividerDrag();
+        return;
+    }
+    const RECT& parent = divider_drag_parent_;
+    const bool columns = divider_drag_axis_ == SplitAxis::kColumns;
+    const int extent =
+        columns ? parent.right - parent.left : parent.bottom - parent.top;
+    const int usable = extent - divider_drag_thickness_;
+    if (usable <= 0) {
+        return;
+    }
+    const int desired_first =
+        (columns ? x - divider_drag_grab_px_ - parent.left
+                 : y - divider_drag_grab_px_ - parent.top);
+    int lo = kMinSplitRatioPermille;
+    int hi = kMaxSplitRatioPermille;
+    const int min_px = std::max(
+        1, static_cast<int>(columns ? dpi_.ScaleDipX(kPaneMinContentDip)
+                                    : dpi_.ScaleDipY(kPaneMinContentDip)));
+    if (usable >= min_px * 2) {
+        const int pixel_lo =
+            (min_px * 1000 + usable - 1) / usable;
+        const int pixel_hi = ((usable - min_px) * 1000) / usable;
+        if (pixel_lo <= pixel_hi) {
+            lo = std::max(lo, pixel_lo);
+            hi = std::min(hi, pixel_hi);
+        }
+    }
+    if (lo > hi) {
+        lo = kMinSplitRatioPermille;
+        hi = kMaxSplitRatioPermille;
+    }
+    const int raw_ratio =
+        static_cast<int>((static_cast<long long>(desired_first) * 1000) /
+                         usable);
+    const int ratio = std::clamp(raw_ratio, lo, hi);
+    if (ratio == divider_drag_last_ratio_) {
+        return;
+    }
+    if (!set->group->tree().SetSplitRatio(divider_drag_path_bits_,
+                                          divider_drag_path_depth_, ratio)) {
+        return;
+    }
+    divider_drag_last_ratio_ = ratio;
+    try {
+        UpdateLayout(hwnd_);
+        SyncSessionGrid(hwnd_);
+    } catch (...) {
+    }
+    InvalidateStatusBar();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void AppWindow::EndDividerDrag() noexcept {
+    if (!divider_drag_active_) {
+        return;
+    }
+    divider_drag_active_ = false;
+    divider_drag_tab_id_ = 0;
+    divider_drag_path_bits_ = 0;
+    divider_drag_path_depth_ = 0;
+    if (hwnd_ != nullptr && GetCapture() == hwnd_) {
+        ReleaseCapture();
+    }
 }
 
 const render::GridLayout* AppWindow::GridForPane(
@@ -4278,7 +4706,7 @@ void AppWindow::UpdateGridLayout() {
                a.canvas.bottom == b.canvas.bottom;
     };
 
-    // every tab keeps its own per-pane geometry. Capture the
+    // P4-07 P2-1/P3-3: every tab keeps its own per-pane geometry. Capture the
     // active tab's extra-pane grids first so any pane whose own grid changed can
     // drop old selection/snapshot state even when the primary grid stayed put.
     struct OldPaneGrid {
@@ -4332,30 +4760,64 @@ void AppWindow::UpdateGridLayout() {
     if (changed) {
         // A moved/resized track invalidates the mouse-to-thumb grab origin.
         CancelScrollbarDrag();
-        // column/row geometry is part of the selection address;
+        // P1-07b-3: column/row geometry is part of the selection address;
         // never map old absolute columns onto a reflowed grid. Every pane in
         // the active tab reflows with the window/font/DPI.
         ClearActivePaneSelections();
-        // only a real grid change may replace the injected/current
+        // SUT-29: only a real grid change may replace the injected/current
         // snapshot. An external terminal snapshot stays valid while only cell
         // metrics or origin change; a row/column change has no matching
-        // snapshot and falls back to the static sample until publishes
+        // snapshot and falls back to the static sample until P1-06b publishes
         // a new one.
         //
-        // Once a real frame has been accepted, a temporary lack
+        // P1-06b b-3 D9: once a real frame has been accepted, a temporary lack
         // of a matching frame must not resurrect the static sample. Clear the
         // stale grid content instead; the next accepted frame fills it.
-        if (dimensions_changed) {
+        // CR25-01R: judge primary snapshot invalidation from the primary
+        // pane's own target grid in the rebuilt pane layout, not window-level
+        // grid_layout_ (which follows a maximized extra pane while the
+        // hidden primary pane keeps its own grid and worker size).
+        bool primary_entry_known = false;
+        bool primary_visible_in_layout = true;
+        render::GridLayout primary_target_grid{};
+        if (active_tab_ != nullptr) {
+            const TabPaneSet* active_set = FindTabPaneSet(active_tab_->id);
+            if (active_set != nullptr && active_set->pane_layout.valid) {
+                primary_entry_known = true;
+                const PaneLayoutEntry* primary_entry =
+                    active_set->pane_layout.Find(active_tab_->id);
+                if (primary_entry != nullptr && primary_entry->grid.valid) {
+                    primary_target_grid = primary_entry->grid;
+                } else {
+                    primary_visible_in_layout = false;
+                }
+            }
+        }
+        // O-2: a primary already cleared for a pending frame is blank on
+        // purpose; a cell/origin-only geometry change must not re-run the
+        // clear path (ResetScrollState, missing_glyph_prompt reset) again.
+        const bool primary_pending_blank =
+            !Session().has_screen_snapshot &&
+            Session().text_snapshot.rows.empty();
+        const bool primary_dimensions_changed =
+            !primary_entry_known
+                ? (dimensions_changed && !primary_pending_blank)
+                : (primary_visible_in_layout && !primary_pending_blank &&
+                   !PaneViewMatchesGrid(Session(), primary_target_grid));
+        if (primary_dimensions_changed) {
             Session().missing_glyph_prompt = false;
         }
-        if (dimensions_changed && Session().has_received_screen_snapshot) {
+        if (primary_dimensions_changed &&
+            Session().has_received_screen_snapshot) {
             ClearTextSnapshotForPendingFrame();
-        } else if (!Session().has_screen_snapshot && !Session().has_received_screen_snapshot) {
+        } else if (primary_visible_in_layout &&
+                   !Session().has_screen_snapshot &&
+                   !Session().has_received_screen_snapshot) {
             RebuildEmptyTextSnapshot();
         }
     }
 
-    // extra panes have no static sample; a changed grid dimensions
+    // P4-07 P3-3: extra panes have no static sample; a changed grid dimensions
     // invalidates their retained snapshot/scroll state just like the primary.
     if (active_tab_ != nullptr) {
         TabPaneSet* active_set = FindTabPaneSet(active_tab_->id);
@@ -4402,7 +4864,7 @@ void AppWindow::UpdateGridLayout() {
 
     ClampCursorToGrid();
     if (ime_active_) {
-        // font size / DPI / grid changes can alter the anchor and the
+        // P1-08b: font size / DPI / grid changes can alter the anchor and the
         // wide-cluster wrapping. Keep the local preview but rebuild its cells.
         RebuildImeLayout();
     }
@@ -4470,7 +4932,7 @@ void AppWindow::InvalidateGridRows() {
     InvalidateShellTextAreas();
 }
 
-// the D2D frame presents the whole render target, while the GDI text
+// SUT-16: the D2D frame presents the whole render target, while the GDI text
 // pass is clipped to the BeginPaint update region. Any grid invalidation that
 // triggers a D2D frame therefore wipes TABS/STATUS text outside the invalid
 // rectangles. Re-invalidating the strip areas keeps the text pass able to
@@ -4658,13 +5120,13 @@ bool AppWindow::SetScreenSnapshotForPane(
         render::GridCursor cursor;
         cursor.row = snapshot.cursor.row;
         cursor.col = snapshot.cursor.column;
-        // read-only tabs may apply a retained final frame, but the
+        // P2-06c-2: read-only tabs may apply a retained final frame, but the
         // text must never bring back an input cursor or a blink timer.
         cursor.visible = snapshot.cursor.visible && !pane->read_only;
         cursor.blink = snapshot.cursor.blink;
         cursor.shape = snapshot.cursor.shape;
 
-        // entering the alternate screen replaces the cursor/grid
+        // P1-08d-2: entering the alternate screen replaces the cursor/grid
         // context. Cancel the old composition before publishing that frame;
         // repeated alt-screen frames and normal frames keep it alive.
         // History tracking is only for primary-screen shell input: reset it
@@ -4747,7 +5209,7 @@ bool AppWindow::AttachHostKeyVerifier(ssh::SshSessionConfig* config,
         return false;
     }
 
-    // every jump hop and the target are independent SSH
+    // P2-05a-1 / RC-04-1: every jump hop and the target are independent SSH
     // peers with independent host keys. Attach the same prompt/trust bridge to
     // all of them, but never replace a verifier explicitly supplied by caller.
     const bool attach_target = !config->endpoint.host_key_verifier;
@@ -4859,7 +5321,7 @@ bool AppWindow::StartSession(
     std::unique_ptr<session::SessionWorker> worker;
 #ifdef SUTTY_D2D_TEST_HOOKS
     if (worker_factory_for_testing_ != nullptr) {
-        // keep the production StartSession sequence (tab creation,
+        // P2-01a-4: keep the production StartSession sequence (tab creation,
         // active publication, field initialization) while substituting only
         // the concrete worker allocation.
         worker = worker_factory_for_testing_(std::move(config), tab.get());
@@ -4876,14 +5338,14 @@ bool AppWindow::StartSession(
         return false;
     }
 
-    // the tab owns the worker now. Publish the object before Start
+    // P2-01a-3: the tab owns the worker now. Publish the object before Start()
     // so a fast kStateChanged message can be routed to this tab; the UI still
     // installs the worker pointer before returning to the message loop.
     SessionTab* new_tab = tab.get();
     tabs_.push_back(std::move(tab));
     EnsureTabPaneSet(new_tab);
     SetActiveSessionTab(new_tab);
-    // keeps the historical StartSession contract: a synchronous
+    // P2-02b-1 keeps the historical StartSession contract: a synchronous
     // Start() failure leaves the tab and its failed worker owned by the window
     // so main.cpp / callers can report it. The dialog path opts into rollback
     // separately.
@@ -4944,6 +5406,7 @@ bool AppWindow::StartSessionOnTab(
     tab->connection_host = config.endpoint.host;
     tab->connection_user = config.endpoint.user;
     tab->connection_port = config.endpoint.port;
+    BindSharedHistoryForPane(tab);
     if (!AttachHostKeyVerifier(&config, tab->id)) {
         config.ClearSecrets();
         if (rollback_on_start_failure) {
@@ -5053,7 +5516,7 @@ void AppWindow::ResetSessionTabToBlank(SessionTab* tab) noexcept {
     }
     InvalidateHistoryPathCacheForPane(tab);
     if (index == tabs_.size()) {
-        // a background extra pane can also become blank after a
+        // P4-07 P1-2: a background extra pane can also become blank after a
         // host-key rejection or start failure. Replace it in place while
         // preserving its pane id and the rest of the group.
         for (auto& set : pane_sets_) {
@@ -5243,6 +5706,45 @@ bool AppWindow::StartNewSessionFromDraft(ConnectionDraft draft,
         return fail(L"连接信息无效");
     }
 
+    return StartNewSessionFromConfig(std::move(config), error_message);
+}
+
+bool AppWindow::StartNewSessionFromConfig(ssh::SshSessionConfig config,
+                                          std::wstring* error_message) noexcept {
+    if (error_message != nullptr) {
+        try {
+            error_message->clear();
+        } catch (...) {
+        }
+    }
+    auto record_error = [error_message](std::wstring_view message) noexcept {
+        if (error_message == nullptr) {
+            return;
+        }
+        try {
+            error_message->assign(message);
+        } catch (...) {
+            try {
+                error_message->clear();
+            } catch (...) {
+            }
+        }
+    };
+    auto fail = [this, &record_error](std::wstring_view message) noexcept {
+        SetEditStatus(message);
+        record_error(message);
+        return false;
+    };
+    if (!CanCreateSessionTab()) {
+        config.ClearSecrets();
+        record_error(L"无法新建标签页");
+        return false;
+    }
+    if (!CanStartNewSession()) {
+        config.ClearSecrets();
+        return fail(kLiveSessionCapacityStatus);
+    }
+
     // Re-check capacity before allocating anything for the new tab. This also
     // preserves the dialog contract where the modal loop may change capacity.
     if (!CanCreateSessionTab() || !CanStartNewSession()) {
@@ -5280,6 +5782,7 @@ bool AppWindow::StartNewSessionFromDraft(ConnectionDraft draft,
         tab->ClearNotifyTarget();
         return fail(L"无法新建标签页");
     }
+    BindSharedHistoryForPane(tab.get());
     if (!AttachHostKeyVerifier(&config, tab->id)) {
         config.ClearSecrets();
         tab->ClearNotifyTarget();
@@ -5374,7 +5877,8 @@ bool AppWindow::CanSplitActivePane(SplitDirection direction) const noexcept {
         return false;
     }
     const TabPaneSet* set = FindTabPaneSet(primary->id);
-    if (set == nullptr || set->group == nullptr || !set->group->valid()) {
+    if (set == nullptr || set->group == nullptr || !set->group->valid() ||
+        set->maximized_pane_id != 0) {
         return false;
     }
     if (!set->group->tree().CanSplit(SplitAxisForDirection(direction)) ||
@@ -5405,7 +5909,8 @@ bool AppWindow::CanCloseActivePane() const noexcept {
 }
 
 bool AppWindow::StartSplitPaneFromDialog(SplitDirection direction,
-                                         bool* canceled) noexcept {
+                                         bool* canceled,
+                                         ConnectionDraft initial_draft) noexcept {
     if (canceled != nullptr) {
         *canceled = false;
     }
@@ -5423,7 +5928,7 @@ bool AppWindow::StartSplitPaneFromDialog(SplitDirection direction,
 
     ssh::SshSessionConfig config;
     try {
-        ConnectionDraft draft;
+        ConnectionDraft draft = std::move(initial_draft);
         ConnectionDialogResult result;
         {
             ModalScope modal(&modal_depth_);
@@ -5455,6 +5960,13 @@ bool AppWindow::StartSplitPaneFromDialog(SplitDirection direction,
         return false;
     }
 
+    return StartSplitPaneFromConfig(direction, target_tab_id, target_focus_id,
+                                    std::move(config));
+}
+
+bool AppWindow::StartSplitPaneFromConfig(
+    SplitDirection direction, std::uint32_t target_tab_id,
+    std::uint32_t target_focus_id, ssh::SshSessionConfig config) noexcept {
     // The modal loop can switch tabs, move focus or close a pane. Any of those
     // invalidates this split request; discard the result without side effects.
     SessionTab* primary = FindSessionTab(target_tab_id);
@@ -5515,6 +6027,7 @@ bool AppWindow::StartSplitPaneFromDialog(SplitDirection direction,
         SetEditStatus(L"无法新建窗格");
         return false;
     }
+    BindSharedHistoryForPane(pane.get());
     if (!AttachHostKeyVerifier(&config, new_pane_id)) {
         config.ClearSecrets();
         pane->ClearNotifyTarget();
@@ -5635,6 +6148,111 @@ bool AppWindow::StartSplitPaneFromDialog(SplitDirection direction,
     }
     (void)raw;
     return true;
+}
+
+bool AppWindow::CanDuplicateConnection() const noexcept {
+    if (hwnd_ == nullptr || modal_depth_ > 0 || window_close_pending_ ||
+        !CanStartNewSession()) {
+        return false;
+    }
+    const SessionTab* source = FocusedSessionPane();
+    return source != nullptr && source->worker != nullptr &&
+           !source->closing && !source->stop_pending;
+}
+
+bool AppWindow::CanDuplicateConnectionSplit(
+    SplitDirection direction) const noexcept {
+    if (!CanSplitActivePane(direction)) {
+        return false;
+    }
+    const SessionTab* source = FocusedSessionPane();
+    return source != nullptr && source->worker != nullptr &&
+           !source->closing && !source->stop_pending;
+}
+
+bool AppWindow::CopyFocusedConnectionForDuplicate(
+    ssh::SshSessionConfig* config, ConnectionDraft* prefill) noexcept {
+    if (config == nullptr || prefill == nullptr) {
+        return false;
+    }
+    SessionTab* source = FocusedSessionPane();
+    if (source == nullptr || source->worker == nullptr ||
+        source->stop_pending) {
+        return false;
+    }
+    bool copied = false;
+    try {
+        copied = source->worker->CopyConnectionConfig(config);
+    } catch (...) {
+        copied = false;
+        config->ClearSecrets();
+    }
+    if (copied) {
+        bool reusable = false;
+        try {
+            reusable = SshConfigHasReusableCredentials(*config);
+        } catch (...) {
+            reusable = false;
+        }
+        if (reusable) {
+            return true;
+        }
+        try {
+            *prefill = MakePrefillDraftFromSshConfig(*config);
+        } catch (...) {
+            // Fall through to the minimal identity prefill below.
+        }
+    }
+    config->ClearSecrets();
+    *config = ssh::SshSessionConfig{};
+    try {
+        if (prefill->host.empty()) {
+            prefill->host = source->connection_host;
+            prefill->port = source->connection_port == 0
+                                ? 22
+                                : source->connection_port;
+            prefill->user = source->connection_user;
+        }
+    } catch (...) {
+        return false;
+    }
+    return false;
+}
+
+bool AppWindow::DuplicateFocusedConnectionNewTab() noexcept {
+    if (!CanDuplicateConnection()) {
+        return false;
+    }
+    ssh::SshSessionConfig config;
+    ConnectionDraft prefill;
+    if (CopyFocusedConnectionForDuplicate(&config, &prefill)) {
+        return StartNewSessionFromConfig(std::move(config), nullptr);
+    }
+    config.ClearSecrets();
+    return StartNewSessionFromDialog(nullptr, std::move(prefill));
+}
+
+bool AppWindow::DuplicateFocusedConnectionSplit(
+    SplitDirection direction) noexcept {
+    if (!CanDuplicateConnectionSplit(direction)) {
+        return false;
+    }
+    const SessionTab* source_primary = active_tab_;
+    const TabPaneSet* source_set = FindTabPaneSet(source_primary->id);
+    if (source_set == nullptr || source_set->group == nullptr) {
+        return false;
+    }
+    const std::uint32_t target_tab_id = source_primary->id;
+    const std::uint32_t target_focus_id =
+        source_set->group->tree().focused_pane_id();
+    ssh::SshSessionConfig config;
+    ConnectionDraft prefill;
+    if (CopyFocusedConnectionForDuplicate(&config, &prefill)) {
+        return StartSplitPaneFromConfig(direction, target_tab_id,
+                                        target_focus_id, std::move(config));
+    }
+    config.ClearSecrets();
+    return StartSplitPaneFromDialog(direction, nullptr, std::move(prefill));
 }
 
 bool AppWindow::CloseFocusedPane() noexcept {
@@ -5871,9 +6489,9 @@ void AppWindow::SyncSessionGrid(HWND hwnd) {
             return;
         }
 
-        // old-size frames remain in the mailbox until the worker
+        // D7/D9: old-size frames remain in the mailbox until the worker
         // publishes the new generation. PostResize accepting the request is
-        // not proof that the worker's local ScreenModel resize succeeded;
+        // not proof that the worker's local ScreenModel resize succeeded; F-06
         // makes that later failure terminal so the UI shows a session error
         // instead of waiting on a grid the worker can never publish.
         pane->grid_columns = columns;
@@ -5884,7 +6502,7 @@ void AppWindow::SyncSessionGrid(HWND hwnd) {
                 InvalidateStatusBar();
             }
         } else {
-            // a worker accepted a new pane size, so any retained
+            // P4-07 P3-3: a worker accepted a new pane size, so any retained
             // extra-pane snapshot belongs to the old grid and must not paint
             // until the new-generation frame arrives.
             ClearPaneTextSnapshotForPendingFrame(pane);
@@ -5893,15 +6511,18 @@ void AppWindow::SyncSessionGrid(HWND hwnd) {
     };
 
     const TabPaneSet* set = FindTabPaneSet(active->id);
-    render::GridLayout primary_grid = grid_layout_;
     if (set != nullptr && set->pane_layout.valid) {
         const PaneLayoutEntry* primary_entry =
             set->pane_layout.Find(active->id);
-        if (primary_entry != nullptr && primary_entry->grid.valid) {
-            primary_grid = primary_entry->grid;
+        // Primary pane is absent from pane_layout when an extra pane is
+        // maximized: it is hidden, so do not resize its worker from the
+        // window-level grid_layout_.
+        if (primary_entry != nullptr) {
+            sync_pane(active, primary_entry->grid, true);
         }
+    } else {
+        sync_pane(active, grid_layout_, true);
     }
-    sync_pane(active, primary_grid, true);
 
     if (set != nullptr && set->group != nullptr && set->pane_layout.valid) {
         for (const std::unique_ptr<SessionTab>& extra : set->extra_panes) {
@@ -5915,6 +6536,11 @@ void AppWindow::SyncSessionGrid(HWND hwnd) {
             }
         }
     }
+    // CR25-I1: every layout sync is a visibility checkpoint. A pane that just
+    // became visible again (unmaximize, the maximized pane closed on remote
+    // exit, or a tab switch back) requests a full repaint with a still-valid
+    // pane_layout; merely maximizing does not trigger one.
+    RefreshActivePaneLayoutVisibility();
 }
 
 void AppWindow::CancelHostKeyPromptForTab(std::uint32_t tab_id) noexcept {
@@ -5934,7 +6560,7 @@ void AppWindow::HandleHostKeyPrompt(HWND hwnd, std::uint64_t request_id,
         host_key_prompts_.Resolve(request_id, false);
         return;
     }
-    // a prompt dispatched inside another modal loop must not nest.
+    // AUD-16: a prompt dispatched inside another modal loop must not nest.
     if (modal_depth_ > 0) {
         DeferHostKeyPrompt(request_id, tab_id);
         return;
@@ -6049,6 +6675,17 @@ void AppWindow::RequestRemoteHistoryForPane(SessionTab* pane) noexcept {
     }
 }
 
+void AppWindow::BindSharedHistoryForPane(SessionTab* pane) noexcept {
+    if (pane == nullptr) {
+        return;
+    }
+    // Shared history is enhancement-only: allocation failure inside
+    // SetSharedHistory disables sharing for this pane without affecting input.
+    pane->command_history.SetSharedHistory(
+        &shared_history_, pane->connection_user, pane->connection_host,
+        pane->connection_port);
+}
+
 void AppWindow::ClearRemoteHistoryForPane(SessionTab* pane) noexcept {
     if (pane == nullptr) {
         return;
@@ -6110,7 +6747,7 @@ void AppWindow::HandleRemoteHistoryReadyForPane(SessionTab* pane) noexcept {
 }
 
 // ---------------------------------------------------------------------------
-// Per-pane tmux compatibility mode and read-only probe lifecycle.
+// RC-05-2: per-pane tmux compatibility mode and read-only probe lifecycle.
 // ---------------------------------------------------------------------------
 
 ULONGLONG AppWindow::TmuxProbeNowMs() const noexcept {
@@ -6165,6 +6802,7 @@ void AppWindow::ClearTmuxProbeStateForPane(SessionTab* pane) noexcept {
     pane->tmux_auto_detect_attempted = false;
     pane->tmux_auto_detect_pending = false;
     pane->tmux_auto_detect_hint = false;
+    pane->tmux_tui_exit_hint = false;
     if (pane == FocusedSessionPane()) {
         StopTmuxSubmitProbeTimer();
     }
@@ -6218,6 +6856,7 @@ void AppWindow::InvalidateTmuxShellAssistForPane(SessionTab* pane) noexcept {
     if (pane == FocusedSessionPane()) {
         CancelHistoryPopup();
     }
+    pane->tmux_tui_exit_hint = false;
     pane->command_history.InvalidateCurrentLine();
 }
 
@@ -6394,6 +7033,10 @@ void AppWindow::HandleTmuxStateReadyForPane(SessionTab* pane) noexcept {
     const bool old_fresh =
         had_result && TmuxProbeFreshAt(*pane, now);
     const bool old_allowed = pane->tmux_assist_allowed;
+    const bool old_non_shell =
+        had_result && pane->tmux_probe_result.ok &&
+        !app::IsTmuxShellCommand(
+            pane->tmux_probe_result.pane_current_command);
     bool pane_id_changed = false;
     bool path_changed = true;
     bool probe_was_stale = false;
@@ -6416,6 +7059,12 @@ void AppWindow::HandleTmuxStateReadyForPane(SessionTab* pane) noexcept {
         InvalidateTmuxShellAssistForPane(pane);
     }
     pane->tmux_assist_allowed = allowed;
+    if (old_non_shell && allowed && !pane_id_changed &&
+        pane->command_history.line_unknown()) {
+        pane->tmux_tui_exit_hint = true;
+    } else if (!allowed || pane_id_changed) {
+        pane->tmux_tui_exit_hint = false;
+    }
     if (path_changed || (allowed && !old_allowed)) {
         SyncHistoryPopupForPane(pane);
     }
@@ -6471,6 +7120,75 @@ void AppWindow::ToggleTmuxCompatForFocusedPane(HWND hwnd) noexcept {
 bool AppWindow::TmuxCompatCheckedForFocusedPane() const noexcept {
     const SessionTab* pane = FocusedSessionPane();
     return pane != nullptr && pane->tmux_compat_enabled;
+}
+
+bool AppWindow::TmuxAltScreenForPane(const SessionTab& pane) const noexcept {
+    return pane.tmux_compat_enabled && pane.alt_screen &&
+           pane.last_frame != nullptr && pane.last_frame->screen.alt_screen;
+}
+
+bool AppWindow::TmuxAltPositioningBaseAllowedForPane(
+    const SessionTab& pane) const noexcept {
+    if (!TmuxAltScreenForPane(pane) || pane.worker == nullptr ||
+        pane.read_only || pane.stop_pending || pane.closing ||
+        pane.pane_retired || !pane.has_screen_snapshot ||
+        !SessionInputAllowedForPane(pane) ||
+        !TmuxShellAssistAllowedForPane(pane) ||
+        HistoryPopupActive() || search_visible_) {
+        return false;
+    }
+    return pane.scroll_target_offset == 0 &&
+           !pane.scroll_target_pending &&
+           !pane.scroll_request_in_flight;
+}
+
+bool AppWindow::TmuxAltPlainClickPositioningAllowedForPane(
+    const SessionTab& pane) const noexcept {
+    return TmuxAltPositioningBaseAllowedForPane(pane) &&
+           pane.last_frame != nullptr &&
+           pane.last_frame->screen.mouse_mode == 0;
+}
+
+bool AppWindow::TmuxCtrlClickPositioningAllowedForPane(
+    const SessionTab& pane) const noexcept {
+    return TmuxAltPositioningBaseAllowedForPane(pane);
+}
+
+void AppWindow::ArmCommandClick(SessionTab* pane, int x, int y,
+                                bool bypass_mouse_mode) noexcept {
+    if (pane == nullptr) {
+        return;
+    }
+    command_click_pending_ = true;
+    command_click_pane_id_ = pane->id;
+    command_click_x_ = x;
+    command_click_y_ = y;
+    command_click_bypass_mouse_mode_ = bypass_mouse_mode;
+}
+
+void AppWindow::ClearTmuxCtrlClickGesture() noexcept {
+    tmux_ctrl_click_active_ = false;
+    tmux_ctrl_click_pane_id_ = 0;
+}
+
+bool AppWindow::BeginTmuxCtrlClickPositioning(int x, int y) {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr ||
+        !TmuxCtrlClickPositioningAllowedForPane(*pane)) {
+        return false;
+    }
+    terminal::TextPoint raw_point;
+    if (!HitTestGridCellRaw(x, y, false, &raw_point)) {
+        return false;
+    }
+    ResetCommandClick();
+    ArmCommandClick(pane, x, y, true);
+    tmux_ctrl_click_active_ = true;
+    tmux_ctrl_click_pane_id_ = pane->id;
+    if (hwnd_ != nullptr) {
+        SetCapture(hwnd_);
+    }
+    return true;
 }
 
 void AppWindow::AppendTmuxCompatStatus(wchar_t* buffer,
@@ -6533,13 +7251,24 @@ void AppWindow::AppendTmuxCompatStatus(wchar_t* buffer,
                L"%ls%ls",
                used == 0 ? L"" : L"  ",
                text);
+    if (pane->tmux_tui_exit_hint) {
+        const wchar_t* hint =
+            L"tmux 已回到 shell：按 Enter 或 Ctrl+C 重置命令辅助";
+        const std::size_t updated = wcslen(buffer);
+        if (updated + 3 + wcslen(hint) < size) {
+            swprintf_s(buffer + updated,
+                       size - updated,
+                       L"  %ls",
+                       hint);
+        }
+    }
 }
 
 void AppWindow::HandleSessionNotification(
     HWND hwnd,
     session::SessionNotification notification,
     std::uint32_t tab_id) {
-    // a queued wake-up may belong to
+    // P2-01a-2 / P2-02b-2 / P4-07 P1-2 / P3-1: a queued wake-up may belong to
     // a closed, background-tab or background-pane session. The lParam carries
     // the global pane id; route it to the owning SessionTab. Active-tab extra
     // panes drain their own frames and selection state, while background tabs
@@ -6600,7 +7329,7 @@ void AppWindow::HandleSessionNotification(
 
     if (!Session().stop_pending) {
         DrainSessionFrame();
-        // a rejected/failed PostScroll keeps the latest target and
+        // P1-07a-2 D6: a rejected/failed PostScroll keeps the latest target and
         // retries on the next worker wake-up instead of blocking the UI thread.
         RetryScrollRequest();
         FlushPendingInput(&Session());
@@ -6638,7 +7367,7 @@ void AppWindow::HandleSessionNotification(
     }
     if (state_changed) {
         MaybePromptStartFailure(hwnd, status);
-        // the failure modal pumps messages; the tab may have been
+        // AUD-23: the failure modal pumps messages; the tab may have been
         // reset in place or another tab activated while it was open.
         SessionTab* current = FindSessionPane(tab_id);
         if (current == nullptr || current != tab || current != active_tab_) {
@@ -6655,13 +7384,13 @@ void AppWindow::HandleSessionNotification(
     }
     if (status.state == session::SessionState::kReconnecting ||
         status.state == session::SessionState::kDisconnected) {
-        // both non-terminal reconnect states keep the last frame
+        // P2-07c-3: both non-terminal reconnect states keep the last frame
         // visible but reject remote input. BeginReadOnlySession() owns the
         // input/cursor/timer cleanup; the status bar renders the exact
         // connection-loss text in FormatStatusText().
         CancelImeComposition();
         if (state_changed) {
-            // a reconnect starts a new screen generation. Close the
+            // R-02: a reconnect starts a new screen generation. Close the
             // search UI and drop any reveal request so an old line id cannot
             // navigate the rebuilt model.
             CloseSearch(hwnd, false);
@@ -6714,7 +7443,7 @@ void AppWindow::HandleActiveExtraPaneNotification(
     if (pane == nullptr || pane->worker == nullptr) {
         return;
     }
-    // active-tab extra panes share the frame/scroll/input drain
+    // P4-07 P4-2: active-tab extra panes share the frame/scroll/input drain
     // path; search replies are routed by the caller only when this pane owns
     // the active search target.
     (void)notification;
@@ -6844,7 +7573,7 @@ void AppWindow::PollSessionMailbox(HWND hwnd) noexcept {
     if (active_tab_ == nullptr) {
         return;
     }
-    // draining an active extra pane can retire it and erase/compact
+    // FULL-01: draining an active extra pane can retire it and erase/compact
     // extra_panes (or release the whole TabPaneSet for the last pane). Snapshot
     // the ids first, then re-resolve each pane before every step so no vector
     // iterator or TabPaneSet reference spans HandleSessionNotification().
@@ -6931,6 +7660,7 @@ bool AppWindow::UpdateBackgroundSessionStatus(SessionTab* tab) noexcept {
         ClearRemoteHistoryForPane(tab);
         if (tab->alt_screen) {
             tab->selection.Clear();
+            tab->selection_alternate = false;
         }
         return false;
     }
@@ -6945,13 +7675,16 @@ bool AppWindow::UpdateBackgroundSessionStatus(SessionTab* tab) noexcept {
     ClearRemoteHistoryForPane(tab);
     if (IsReadOnlyEndReason(status.end_reason)) {
         tab->read_only = true;
-        // The alternate screen has no retained primary-screen text to select.
+        // The alternate screen has no local selection state preserved across
+        // a read-only transition.
         if (tab->alt_screen) {
             tab->selection.Clear();
+            tab->selection_alternate = false;
         }
     } else {
         tab->read_only = false;
         tab->selection.Clear();
+        tab->selection_alternate = false;
     }
     if (status.end_reason == session::SessionEndReason::kStartFailed &&
         (status.error.ssh_stage == ssh::SshStage::kHostKeyUnknown ||
@@ -6977,6 +7710,22 @@ void AppWindow::DrainSessionFrameForPane(SessionTab* pane) {
     if (pane == nullptr || pane->worker == nullptr) {
         return;
     }
+    // CR25-I1: a pane hidden by an extra-pane maximize keeps its worker running
+    // and publishing frames at its own (unchanged) size, but its layout entry
+    // is gone: the hidden primary pane would even fall back to the maximized
+    // pane's window-level grid_layout_, and a hidden extra pane gets no grid at
+    // all. Always consume the mailbox so the worker never stalls its SSH read
+    // on a full frame queue, then drop the frame without touching frame_gate,
+    // the retained snapshot or frame_apply_failed. RefreshActivePaneLayoutVisibility
+    // requests a fresh full frame once the pane is visible again.
+    if (const TabPaneSet* owner_set =
+            FindTabPaneSet(PaneOwnerTabId(pane))) {
+        if (owner_set->pane_layout.valid &&
+            owner_set->pane_layout.Find(pane->id) == nullptr) {
+            (void)pane->worker->TakeLatestFrame();
+            return;
+        }
+    }
     const render::GridLayout* grid = GridForPane(pane);
     if (grid == nullptr || !grid->valid) {
         return;
@@ -7000,7 +7749,7 @@ void AppWindow::DrainSessionFrameForPane(SessionTab* pane) {
         return;
     }
 
-    // a rejected frame must not clear the previous frame. Keep the terminal
+    // D9: a rejected frame must not clear the previous frame. Keep the terminal
     // error for the status bar; the next notification may carry a usable frame.
     pane->frame_apply_failed = true;
     try {
@@ -7247,13 +7996,15 @@ void AppWindow::CancelHistoryPopup() noexcept {
                            !history_popup_items_.empty() ||
                            !history_popup_query_.empty() ||
                            history_popup_pane_id_ != 0 ||
-                           history_popup_dismissed_;
+                           history_popup_dismissed_ ||
+                           history_popup_manual_session_;
     if (history_popup_pane_id_ != 0) {
         if (SessionTab* pane = FindSessionPane(history_popup_pane_id_)) {
             ClearCdPredictionForPane(pane);
         }
     }
     history_popup_visible_ = false;
+    history_popup_manual_session_ = false;
     history_popup_dismissed_ = false;
     history_popup_pane_id_ = 0;
     history_popup_query_.clear();
@@ -7295,10 +8046,108 @@ std::wstring AppWindow::BuildHistoryPopupHeader() const {
     const std::wstring count = std::to_wstring(history_popup_items_.size());
     if (HistoryPopupHasPathItems()) {
         return L"命令建议 (" + count +
-               L" 项)  ↑↓ 选择  Tab 填入  Esc 关闭";
+               L" 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭";
     }
     return L"历史命令 (" + count +
-           L" 项)  ↑↓ 选择  Tab 填入  Esc 关闭";
+           L" 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭";
+}
+
+bool AppWindow::BuildCdParseForPane(
+    SessionTab* pane, std::wstring_view line,
+    std::size_t cursor_codepoint_index,
+    app::CdPathParseResult* parse) const noexcept {
+    if (parse == nullptr) {
+        return false;
+    }
+    *parse = app::CdPathParseResult{};
+    if (pane == nullptr || pane->worker == nullptr) {
+        return false;
+    }
+    try {
+        const session::SessionStatus status = pane->worker->status();
+        if (status.state != session::SessionState::kRunning) {
+            return false;
+        }
+        std::wstring cwd;
+        const std::string effective_cwd = EffectiveCwdForPane(
+            *pane, status.current_directory, TmuxProbeNowMs());
+        if (!Utf8ToWideStrict(effective_cwd, &cwd)) {
+            return false;
+        }
+        *parse = app::ParseCdPathPredictionLine(line, cwd,
+                                                cursor_codepoint_index);
+        return parse->active;
+    } catch (...) {
+        *parse = app::CdPathParseResult{};
+        return false;
+    }
+}
+
+void AppWindow::ShowCommandSuggestionsForFocusedPane() {
+    SessionTab* pane = FocusedSessionPane();
+    if (pane == nullptr) {
+        SetEditStatus(L"命令建议不可用：当前没有活动会话");
+        return;
+    }
+    if (search_visible_ || ime_active_ || ime_result_pending_ ||
+        !TmuxShellAssistAllowedForPane(*pane) ||
+        !SessionInputAllowedForPane(*pane)) {
+        SetEditStatus(L"命令建议不可用：当前窗格不接收 shell 输入");
+        return;
+    }
+    if (pane->command_history.line_unknown()) {
+        SetEditStatus(L"命令建议不可用：当前命令行未知");
+        return;
+    }
+    const std::wstring query = pane->command_history.current_line();
+    if (query.empty()) {
+        SetEditStatus(L"命令建议不可用：当前命令行为空");
+        return;
+    }
+    if (history_recall_active_) {
+        ResetHistoryRecall();
+    }
+    history_popup_manual_session_ = true;
+    history_popup_dismissed_ = false;
+    history_popup_pane_id_ = pane->id;
+    history_popup_query_ = query;
+    history_popup_selected_ = 0;
+    history_popup_wheel_remainder_ = 0;
+    SyncHistoryPopupForPane(pane);
+    if (!history_popup_visible_) {
+        SetEditStatus(L"命令建议：没有匹配的候选");
+    } else {
+        ClearEditStatus();
+    }
+    if (hwnd_ != nullptr) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void AppWindow::ToggleHistoryPopupAutoShow() {
+    history_popup_auto_show_ = !history_popup_auto_show_;
+    history_popup_manual_session_ = false;
+    if (!history_popup_auto_show_) {
+        CancelHistoryPopup();
+    } else if (SessionTab* pane = FocusedSessionPane()) {
+        SyncHistoryPopupForPane(pane);
+    }
+    if (menu_ != nullptr) {
+        UpdateMenuState(menu_);
+    }
+    if (hwnd_ != nullptr) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void AppWindow::ToggleAlternateScrollWheel() {
+    alternate_scroll_wheel_enabled_ = !alternate_scroll_wheel_enabled_;
+    if (SessionTab* pane = FocusedSessionPane()) {
+        pane->wheel_remainder = 0;
+    }
+    if (menu_ != nullptr) {
+        UpdateMenuState(menu_);
+    }
 }
 
 bool AppWindow::HistoryRecallActiveForPane(
@@ -7346,12 +8195,58 @@ void AppWindow::RefreshHistoryRecallForPane(SessionTab* pane) noexcept {
     }
 }
 
+bool AppWindow::QueueHistoryLineReplacement(SessionTab* pane,
+                                            const std::string& encoded) {
+    if (pane == nullptr || pane->command_history.line_unknown()) {
+        return false;
+    }
+    const std::size_t erase_count =
+        pane->command_history.EraseCountForCurrentLine();
+    // Build the whole payload before sending End so an allocation failure
+    // cannot leave the remote caret moved with local tracking unchanged.
+    std::string payload(erase_count, '\x7f');
+    payload += encoded;
+    const bool cursor_mid_line =
+        pane->command_history.cursor_codepoint_index() < erase_count;
+    if (cursor_mid_line) {
+        terminal::KeyEvent end_key;
+        end_key.key = terminal::Key::kEnd;
+        if (!QueueSessionKey(end_key)) {
+            return false;
+        }
+    }
+    SnapScrollbackToBottomForInput(pane);
+    if (!QueueSessionInputToPane(pane, payload)) {
+        if (cursor_mid_line) {
+            // The End key was already queued, so the remote caret moved even
+            // though the replacement payload failed; fail closed locally.
+            pane->command_history.InvalidateCurrentLine();
+            if (pane == FocusedSessionPane()) {
+                CancelHistoryPopup();
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+void AppWindow::RefreshHistoryStateAfterLineEdit(SessionTab* pane) noexcept {
+    if (pane == nullptr) {
+        return;
+    }
+    if (history_recall_active_ && pane->id == history_recall_pane_id_ &&
+        !HistoryRecallActiveForPane(pane)) {
+        ResetHistoryRecall();
+    }
+    SyncHistoryPopupForPane(pane);
+}
+
 bool AppWindow::ApplyHistoryRecallLine(SessionTab* pane,
                                        std::wstring_view command) {
     if (pane == nullptr) {
         return false;
     }
-    // with an unknown tracked line we cannot know how many DEL bytes
+    // AUD-83: with an unknown tracked line we cannot know how many DEL bytes
     // to send; never append to a remote line that may still hold text.
     if (pane->command_history.line_unknown()) {
         return false;
@@ -7375,12 +8270,7 @@ bool AppWindow::ApplyHistoryRecallLine(SessionTab* pane,
             SetEditStatus(L"history fill failed: invalid text");
             return false;
         }
-        const std::size_t erase_count =
-            pane->command_history.EraseCountForCurrentLine();
-        std::string payload(erase_count, '\x7f');
-        payload += encoded;
-        SnapScrollbackToBottomForInput(pane);
-        if (!QueueSessionInputToPane(pane, payload)) {
+        if (!QueueHistoryLineReplacement(pane, encoded)) {
             SetEditStatus(SessionInputAllowedForPane(*pane)
                               ? L"history fill failed: input queue full"
                               : L"history fill failed: session stopped");
@@ -7410,7 +8300,8 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
         return;
     }
     if (pane->command_history.line_unknown()) {
-        // the tracked prefix no longer describes the remote line.
+        // AUD-83: the tracked prefix no longer describes the remote line.
+        history_popup_manual_session_ = false;
         HideHistoryPopup();
         return;
     }
@@ -7434,31 +8325,19 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
             HideHistoryPopup();
             return;
         }
+        if (!history_popup_auto_show_ && !history_popup_manual_session_) {
+            HideHistoryPopup();
+            return;
+        }
         if (query.empty() && (query_changed || !history_popup_visible_)) {
             HideHistoryPopup();
             return;
         }
 
-        session::SessionStatus status;
-        bool has_status = false;
-        if (pane->worker != nullptr) {
-            try {
-                status = pane->worker->status();
-                has_status = true;
-            } catch (...) {
-                has_status = false;
-            }
-        }
         app::CdPathParseResult parse;
-        if (has_status && status.state == session::SessionState::kRunning) {
-            std::wstring cwd;
-            const std::string effective_cwd = EffectiveCwdForPane(
-                *pane, status.current_directory, TmuxProbeNowMs());
-            if (Utf8ToWideStrict(effective_cwd, &cwd)) {
-                parse = app::ParseCdPathPredictionLine(query, cwd);
-            }
-        }
-        if (parse.active) {
+        if (BuildCdParseForPane(pane, query,
+                                pane->command_history.cursor_codepoint_index(),
+                                &parse)) {
             EnsureCdDirectoryQueryForPane(pane, parse);
         }
 
@@ -7468,7 +8347,7 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
             if (!key.empty() && pane->cd_directory_key == key) {
                 path_entries = pane->cd_path_entries;
             }
-            // extracting path names from the merged history is
+            // AUD-98: extracting path names from the merged history is
             // expensive (up to 2200 entries). Cache it per pane + command +
             // history snapshot revision and rebuild only when history changes.
             const std::uint64_t revision =
@@ -7477,17 +8356,8 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
                 history_path_cache_pane_id_ != pane->id ||
                 history_path_cache_revision_ != revision ||
                 history_path_cache_command_ != parse.command) {
-                std::vector<std::wstring> merged;
-                merged.reserve(pane->command_history.entries().size() +
-                               pane->command_history.remote_entries().size());
-                for (const std::wstring& entry :
-                     pane->command_history.entries()) {
-                    merged.push_back(entry);
-                }
-                for (const std::wstring& entry :
-                     pane->command_history.remote_entries()) {
-                    merged.push_back(entry);
-                }
+                const std::vector<std::wstring> merged =
+                    pane->command_history.MergedEntriesForPathExtraction();
                 history_path_cache_names_ =
                     app::ExtractHistoryPathNames(merged, parse.command);
                 history_path_cache_pane_id_ = pane->id;
@@ -7543,7 +8413,11 @@ void AppWindow::SyncHistoryPopupForPane(SessionTab* pane) noexcept {
             history_popup_selected_ = items.size() - 1;
         }
         history_popup_items_ = std::move(items);
+        const bool was_visible = history_popup_visible_;
         history_popup_visible_ = true;
+        if (!was_visible && pane != nullptr && pane->selection_alternate) {
+            ClearSelectionForPane(pane);
+        }
         if (hwnd_ != nullptr) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
@@ -7585,17 +8459,14 @@ void AppWindow::TrackSessionHistoryText(SessionTab* pane,
             ScheduleTmuxSubmitProbeForPane(pane);
         }
         if (reset_or_submit) {
+            pane->tmux_tui_exit_hint = false;
             if (pane == FocusedSessionPane()) {
                 CancelHistoryPopup();
             }
             return;
         }
     }
-    if (history_recall_active_ && pane->id == history_recall_pane_id_ &&
-        !HistoryRecallActiveForPane(pane)) {
-        ResetHistoryRecall();
-    }
-    SyncHistoryPopupForPane(pane);
+    RefreshHistoryStateAfterLineEdit(pane);
 }
 
 void AppWindow::AcceptHistorySelection() {
@@ -7608,6 +8479,75 @@ void AppWindow::AcceptHistorySelection() {
     try {
         const app::CdSuggestionItem item =
             history_popup_items_[history_popup_selected_];
+        if (item.kind != app::CdSuggestionKind::kHistoryCommand) {
+            // RC-06-2: path candidates replace only the active token range
+            // [token_begin, token_end); history candidates keep the RC-06-1
+            // whole-line replacement below.
+            const std::wstring& line = pane->command_history.current_line();
+            const std::size_t cursor =
+                pane->command_history.cursor_codepoint_index();
+            app::CdPathParseResult parse;
+            if (!BuildCdParseForPane(pane, line, cursor, &parse) ||
+                cursor < parse.token_begin || cursor > parse.token_end ||
+                parse.token_end > pane->command_history
+                                      .EraseCountForCurrentLine()) {
+                SetEditStatus(L"path fill skipped: command line changed");
+                return;
+            }
+            const std::wstring& replacement = item.replacement;
+            if (replacement.empty()) {
+                SetEditStatus(L"path fill skipped: invalid candidate");
+                return;
+            }
+            if (replacement.size() > app::kMaxTrackedCommandLine) {
+                SetEditStatus(L"path fill skipped: candidate too long");
+                return;
+            }
+            for (const wchar_t value : replacement) {
+                if (value < 0x20 || value == 0x7f) {
+                    SetEditStatus(L"path fill skipped: invalid candidate");
+                    return;
+                }
+            }
+            if (!pane->command_history.CanReplaceCodepointRange(
+                    parse.token_begin, parse.token_end, replacement)) {
+                SetEditStatus(L"path fill skipped: command too long");
+                return;
+            }
+            std::string encoded;
+            if (!WideToUtf8(replacement, &encoded)) {
+                SetEditStatus(L"path fill failed: invalid text");
+                return;
+            }
+            const std::size_t erase_left = cursor - parse.token_begin;
+            const std::size_t erase_right = parse.token_end - cursor;
+            std::string payload;
+            payload.reserve(erase_left + erase_right * 4 + encoded.size());
+            payload.append(erase_left, '\x7f');
+            for (std::size_t index = 0; index < erase_right; ++index) {
+                payload.append("\x1b[3~", 4);
+            }
+            payload.append(encoded);
+            SnapScrollbackToBottomForInput(pane);
+            if (!QueueSessionInputToPane(pane, payload)) {
+                SetEditStatus(SessionInputAllowedForPane(*pane)
+                                  ? L"path fill failed: input queue full"
+                                  : L"path fill failed: session stopped");
+                return;
+            }
+            if (!pane->command_history.ReplaceCodepointRange(
+                    parse.token_begin, parse.token_end, replacement)) {
+                // The replacement bytes are already queued for the remote
+                // shell; local tracking can no longer describe the line.
+                pane->command_history.InvalidateCurrentLine();
+                SetEditStatus(L"path fill failed: local line tracking lost");
+                CancelHistoryPopup();
+                return;
+            }
+            ClearEditStatus();
+            CancelHistoryPopup();
+            return;
+        }
         const std::wstring& command = item.fill_command;
         if (command.empty()) {
             return;
@@ -7619,23 +8559,16 @@ void AppWindow::AcceptHistorySelection() {
         for (const wchar_t value : command) {
             if (value < 0x20 || value == 0x7f) {
                 SetEditStatus(
-                    item.kind != app::CdSuggestionKind::kHistoryCommand
-                        ? L"path fill skipped: invalid candidate"
-                        : L"history fill skipped: command contains control characters");
+                    L"history fill skipped: command contains control characters");
                 return;
             }
         }
-        const std::size_t erase_count =
-            pane->command_history.EraseCountForCurrentLine();
         std::string encoded;
         if (!WideToUtf8(command, &encoded)) {
             SetEditStatus(L"history fill failed: invalid text");
             return;
         }
-        std::string payload(erase_count, '\x7f');
-        payload += encoded;
-        SnapScrollbackToBottomForInput(pane);
-        if (!QueueSessionInputToPane(pane, payload)) {
+        if (!QueueHistoryLineReplacement(pane, encoded)) {
             SetEditStatus(SessionInputAllowedForPane(*pane)
                               ? L"history fill failed: input queue full"
                               : L"history fill failed: session stopped");
@@ -7662,7 +8595,7 @@ bool AppWindow::TryHandleHistoryRecallKey(WPARAM key) {
         return false;
     }
     if (pane->command_history.line_unknown()) {
-        // the remote line may be non-empty; pass Up/Down through to
+        // AUD-83: the remote line may be non-empty; pass Up/Down through to
         // the shell's own history instead of inserting with zero DELs.
         return false;
     }
@@ -7762,12 +8695,27 @@ bool AppWindow::HandleHistoryKeyDown(WPARAM key) {
     case VK_ESCAPE:
         history_popup_suppress_char_ = 0x1b;
         history_popup_dismissed_ = true;
+        history_popup_manual_session_ = false;
         HideHistoryPopup();
         return true;
-    case VK_TAB:
-        history_popup_suppress_char_ = L'\t';
+    case VK_RIGHT:
+        // RC-06-2: Right accepts the selected candidate; the arrow itself is
+        // consumed and never reaches the remote shell.
+        history_popup_suppress_char_ = 0;
         AcceptHistorySelection();
         return true;
+    case VK_TAB:
+        // RC-06-2: Tab is no longer consumed by the popup. Invalidate the
+        // local line and close the popup, then let the normal key/char path
+        // forward Tab to the remote shell's own completion.
+        if (SessionTab* pane = FocusedSessionPane()) {
+            pane->command_history.InvalidateCurrentLine();
+        }
+        if (history_recall_active_) {
+            ResetHistoryRecall();
+        }
+        CancelHistoryPopup();
+        return false;
     case VK_RETURN:
         // Enter continues through WM_CHAR so it submits the current line and
         // records it in history through the normal input path.
@@ -7776,7 +8724,7 @@ bool AppWindow::HandleHistoryKeyDown(WPARAM key) {
         break;
     }
 
-    if (key == VK_TAB || IsHistoryLineEditingKey(key)) {
+    if (IsHistoryLineEditingKey(key)) {
         if (SessionTab* pane = FocusedSessionPane()) {
             pane->command_history.InvalidateCurrentLine();
         }
@@ -7795,6 +8743,7 @@ bool AppWindow::HandleHistoryKeyDown(WPARAM key) {
 
 void AppWindow::DismissHistoryPopup() noexcept {
     history_popup_dismissed_ = true;
+    history_popup_manual_session_ = false;
     HideHistoryPopup();
 }
 
@@ -8548,8 +9497,15 @@ bool AppWindow::TranslateAcceleratorMessage(MSG* message) {
         ime_result_pending_) {
         return false;
     }
+    if (HistoryPopupActive() && message->message == WM_KEYDOWN &&
+        message->wParam >= VK_F1 && message->wParam <= VK_F24) {
+        // RC-06-2: while the suggestion popup is visible F1-F24 hide it and
+        // continue through the normal terminal key path instead of triggering
+        // an application accelerator (for example Help on F1).
+        return false;
+    }
     if (search_visible_) {
-        // the focused search strip owns the keyboard. Its paste
+        // AUD-24: the focused search strip owns the keyboard. Its paste
         // shortcut edits the query; every other key falls through to
         // HandleSearchKeyDown, which consumes it before it can reach the PTY.
         if (message->message == WM_KEYDOWN &&
@@ -8631,6 +9587,9 @@ void AppWindow::OpenSearch(HWND hwnd) {
     // be routed into the new search query.
     CancelImeComposition();
 
+    if (pane->selection_alternate) {
+        ClearSelectionForPane(pane);
+    }
     search_visible_ = true;
     search_pane_id_ = pane->id;
     search_query_.clear();
@@ -9079,7 +10038,7 @@ void AppWindow::HandleSearchReady() noexcept {
         return;
     }
     if (!result) {
-        // the worker could not allocate a SearchResult. A failure id is
+        // R-06: the worker could not allocate a SearchResult. A failure id is
         // published through the same wake-up so pending cannot stay true.
         std::uint64_t failed_request_id = 0;
         try {
@@ -9138,7 +10097,7 @@ void AppWindow::HandleSearchReady() noexcept {
                 search_current_index_ = page_target - search_page_offset_;
             }
         } else if (!search_matches_.empty()) {
-            // contract: start at the first match at or after the viewport
+            // P3-01 contract: start at the first match at or after the viewport
             // top, wrapping to the oldest match when none remain below the top.
             if (!pane->visible_line_ids.empty()) {
                 const std::uint64_t top_line =
@@ -9164,7 +10123,7 @@ void AppWindow::HandleSearchReady() noexcept {
         }
         InvalidateSearchBar();
     } catch (...) {
-        // a UI-side allocation failure must end the pending state and
+        // R-06: a UI-side allocation failure must end the pending state and
         // surface an error instead of terminating through the noexcept
         // handler. The previous highlights are dropped atomically.
         search_pending_ = false;
@@ -9827,12 +10786,45 @@ bool AppWindow::HandleSessionKeyDown(WPARAM key) {
         return false;
     }
     SessionTab* pane = FocusedSessionPane();
-    if (pane != nullptr && pane->alt_screen &&
-        !TmuxShellAssistAllowedForPane(*pane)) {
-        // TUI/tmux-shell keys sent behind a closed gate can change the remote
-        // line out of band (Tab completion, editing keys, application
-        // bindings), so never keep trusting an older tracked line.
-        InvalidateTmuxShellAssistForPane(pane);
+    if (pane != nullptr) {
+        if (pane->alt_screen && !TmuxShellAssistAllowedForPane(*pane)) {
+            // TUI/tmux-shell keys sent behind a closed gate can change the
+            // remote line out of band (Tab completion, editing keys,
+            // application bindings), so never keep trusting an older tracked
+            // line.
+            InvalidateTmuxShellAssistForPane(pane);
+        } else if (IsCursorEditingKey(key)) {
+            if (!event.shift && !event.control && !event.alt) {
+                switch (key) {
+                case VK_LEFT:
+                    pane->command_history.MoveCursorLeft();
+                    break;
+                case VK_RIGHT:
+                    pane->command_history.MoveCursorRight();
+                    break;
+                case VK_HOME:
+                    pane->command_history.MoveCursorHome();
+                    break;
+                case VK_END:
+                    pane->command_history.MoveCursorEnd();
+                    break;
+                case VK_DELETE:
+                    pane->command_history.DeleteForward();
+                    break;
+                default:
+                    break;
+                }
+                RefreshHistoryStateAfterLineEdit(pane);
+            } else {
+                // Shift/Ctrl/Alt combinations have shell-specific selection,
+                // word or scroll semantics; fail closed instead of guessing.
+                pane->command_history.InvalidateCurrentLine();
+                if (history_recall_active_) {
+                    ResetHistoryRecall();
+                }
+                CancelHistoryPopup();
+            }
+        }
     }
     return true;
 }
@@ -9914,7 +10906,7 @@ bool AppWindow::HandleFontHotkey(HWND hwnd, int hotkey_id) {
 }
 
 bool AppWindow::HandleSessionWheel(int delta, bool control_pressed) {
-    // Ctrl+wheel changes the font size and never scrolls the session.
+    // P3-05: Ctrl+wheel changes the font size and never scrolls the session.
     if (control_pressed) {
         CancelImeComposition();
         Session().font_wheel_remainder += delta;
@@ -9931,7 +10923,52 @@ bool AppWindow::HandleSessionWheel(int delta, bool control_pressed) {
     if (pane == nullptr || !SessionInputAllowedForPane(*pane)) {
         return false;
     }
-    if (pane->alt_screen || pane->scroll_max_offset <= 0) {
+    if (pane->alt_screen) {
+        // RC-06-5: alternate screen never scrolls local scrollback. When
+        // DECSET 1007 or the runtime menu switch is enabled (mouse off, no
+        // modifier), translate wheel notches into plain Up/Down keys. The tmux
+        // shell gate suppresses this so navigation stays inside tmux.
+        if (pane->last_frame == nullptr ||
+            pane->last_frame->screen.mouse_mode != 0) {
+            pane->wheel_remainder = 0;
+            return true;
+        }
+        if (ShiftPressed() || AltPressed()) {
+            pane->wheel_remainder = 0;
+            return true;
+        }
+        if (!pane->alternate_scroll && !alternate_scroll_wheel_enabled_) {
+            pane->wheel_remainder = 0;
+            return true;
+        }
+        if (pane->tmux_compat_enabled &&
+            TmuxShellAssistAllowedForPane(*pane)) {
+            pane->wheel_remainder = 0;
+            return true;
+        }
+
+        pane->wheel_remainder += delta;
+        const int notches = pane->wheel_remainder / WHEEL_DELTA;
+        pane->wheel_remainder %= WHEEL_DELTA;
+        if (notches == 0) {
+            return true;
+        }
+        terminal::KeyEvent key;
+        key.key = notches > 0 ? terminal::Key::kUp : terminal::Key::kDown;
+        const long long magnitude =
+            notches > 0 ? static_cast<long long>(notches)
+                        : -static_cast<long long>(notches);
+        long long key_count = magnitude * kScrollLinesPerNotch;
+        const long long max_keys =
+            static_cast<long long>(session::kInputKeyRepeatMax);
+        if (key_count > max_keys) {
+            key_count = max_keys;
+        }
+        (void)QueueSessionKeyRepeated(key,
+                                      static_cast<std::size_t>(key_count));
+        return true;
+    }
+    if (pane->scroll_max_offset <= 0) {
         pane->wheel_remainder = 0;
         return true;
     }
@@ -10011,7 +11048,8 @@ bool AppWindow::RemoteMouseReportingAllowed() const noexcept {
     }
     if (pane->worker == nullptr || !SessionInputAllowedForPane(*pane) ||
         !pane->has_screen_snapshot || !pane->last_frame ||
-        pane->selection_drag_active || pane->scrollbar_drag_active) {
+        pane->selection_drag_active || pane->scrollbar_drag_active ||
+        tmux_ctrl_click_active_) {
         return false;
     }
     // Scrolled-back primary content is history, not the live screen; reporting
@@ -10144,7 +11182,7 @@ bool AppWindow::HandleRemoteMouseButton(bool pressed, WPARAM message, int x,
     unsigned row = 0;
     unsigned column = 0;
     if (!GridCellForMouse(x, y, true, &row, &column)) {
-        // no cell can be derived; clear the pressed state without
+        // AUD-21: no cell can be derived; clear the pressed state without
         // re-entering ReleaseRemoteMouse with a still-pressed flag.
         pane->remote_mouse_button_down = false;
         ReleaseRemoteMouse();
@@ -10159,7 +11197,7 @@ bool AppWindow::HandleRemoteMouseButton(bool pressed, WPARAM message, int x,
     event.control = ControlPressed();
     event.alt = AltPressed();
     (void)QueueSessionMouse(event);
-    // the button-up is already queued, so the shared reset must not
+    // AUD-21: the button-up is already queued, so the shared reset must not
     // synthesize a second one.
     pane->remote_mouse_button_down = false;
     ReleaseRemoteMouse();
@@ -10429,8 +11467,16 @@ bool AppWindow::SelectionAllowed() const noexcept {
     }
     if (pane->worker == nullptr ||
         (!pane->read_only && !pane->input_enabled) ||
-        pane->stop_pending || pane->alt_screen || !pane->has_screen_snapshot) {
+        pane->stop_pending || !pane->has_screen_snapshot) {
         return false;
+    }
+    if (pane->alt_screen) {
+        // RC-06-4: tmux-compatible alternate screens allow local selection on
+        // the current visible snapshot without depending on probe success.
+        if (!TmuxAltScreenForPane(*pane) || search_visible_ ||
+            HistoryPopupActive()) {
+            return false;
+        }
     }
     return pane->visible_line_ids.size() == grid->rows;
 }
@@ -10549,6 +11595,7 @@ bool AppWindow::SelectWordAt(terminal::TextPoint point) {
 
     pane->selection.Begin({point.line_id, range.first_column});
     pane->selection.ExtendTo({point.line_id, range.last_column});
+    pane->selection_alternate = TmuxAltScreenForPane(*pane);
     ReleaseSelectionCaptureForClickSelection();
     RefreshSelectionSpans();
     return true;
@@ -10571,6 +11618,7 @@ bool AppWindow::SelectLineAt(terminal::TextPoint point) {
     pane->selection.Begin({point.line_id, 0});
     pane->selection.ExtendTo(
         {point.line_id, grid->columns - 1});
+    pane->selection_alternate = TmuxAltScreenForPane(*pane);
     ReleaseSelectionCaptureForClickSelection();
     RefreshSelectionSpans();
     return true;
@@ -10598,7 +11646,7 @@ bool AppWindow::HandleSelectionMouseDown(int x, int y) {
         return false;
     }
     if (!HitTestGridCell(x, y, false, &point)) {
-        // Tmux shell in the alternate screen keeps selection/copy
+        // RC-05-4: tmux shell in the alternate screen keeps selection/copy
         // unavailable, but a plain left click still arms the text-editor
         // cursor-positioning gesture when the tmux gate allows it and the
         // remote mouse stream is off (mouse_mode == 0).
@@ -10625,9 +11673,18 @@ bool AppWindow::HandleSelectionMouseDown(int x, int y) {
     }
 
     pane->selection_drag_button_up = WM_LBUTTONUP;
-    // PowerShell/Windows Console convention: Alt+left drag starts a rectangular
-    // block selection. Mode is captured at mouse-down and survives the drag.
+    // RC-06-4: Ctrl+left is a positioning-only gesture in tmux alternate
+    // screens and never starts local text selection.
+    if (ControlPressed() && TmuxAltScreenForPane(*pane)) {
+        return false;
+    }
+    // RC-06-4: rectangular block selection is not added to tmux alternate
+    // screens; the gesture stays inert there.
     if (AltPressed()) {
+        if (TmuxAltScreenForPane(*pane)) {
+            return false;
+        }
+        pane->selection_alternate = false;
         pane->selection.Begin(point, true);
         pane->selection_drag_active = true;
         RefreshSelectionSpans();
@@ -10646,6 +11703,7 @@ bool AppWindow::HandleSelectionMouseDown(int x, int y) {
         return true;
     }
 
+    pane->selection_alternate = TmuxAltScreenForPane(*pane);
     pane->selection.Begin(point);
     pane->selection_drag_active = true;
     RefreshSelectionSpans();
@@ -10660,6 +11718,7 @@ void AppWindow::ResetCommandClick() noexcept {
     command_click_pane_id_ = 0;
     command_click_x_ = 0;
     command_click_y_ = 0;
+    command_click_bypass_mouse_mode_ = false;
 }
 
 void AppWindow::CancelCommandClickIfDragged(int x, int y) noexcept {
@@ -10684,6 +11743,7 @@ bool AppWindow::TryCompleteCommandClick(SessionTab* pane, int x, int y) {
     const bool same_pane = pane->id == command_click_pane_id_;
     const int down_x = command_click_x_;
     const int down_y = command_click_y_;
+    const bool bypass_mouse_mode = command_click_bypass_mouse_mode_;
     ResetCommandClick();
     if (!same_pane) {
         return false;
@@ -10695,7 +11755,7 @@ bool AppWindow::TryCompleteCommandClick(SessionTab* pane, int x, int y) {
     if (dx > drag_x || dy > drag_y) {
         return false;
     }
-    if (!TryMoveCommandLineCursorAt(down_x, down_y)) {
+    if (!TryMoveCommandLineCursorAt(down_x, down_y, bypass_mouse_mode)) {
         return false;
     }
     // Drop the transient press selection without losing the click chain, so
@@ -10715,7 +11775,8 @@ bool AppWindow::TryCompleteCommandClick(SessionTab* pane, int x, int y) {
     return true;
 }
 
-bool AppWindow::TryMoveCommandLineCursorAt(int x, int y) {
+bool AppWindow::TryMoveCommandLineCursorAt(int x, int y,
+                                           bool bypass_mouse_mode) {
     SessionTab* pane = FocusedSessionPane();
     const render::GridLayout* grid = GridForPane(pane);
     if (pane == nullptr || grid == nullptr || !grid->valid ||
@@ -10730,7 +11791,8 @@ bool AppWindow::TryMoveCommandLineCursorAt(int x, int y) {
     }
 
     const terminal::ScreenSnapshot& screen = pane->last_frame->screen;
-    if (screen.mouse_mode != 0 || screen.scroll_offset != 0 ||
+    if ((screen.mouse_mode != 0 && !bypass_mouse_mode) ||
+        screen.scroll_offset != 0 ||
         !screen.cursor.visible || screen.rows != grid->rows ||
         screen.cols != grid->columns || screen.lines.size() != screen.rows ||
         pane->visible_line_ids.size() != grid->rows ||
@@ -10831,19 +11893,55 @@ bool AppWindow::TryMoveCommandLineCursorAt(int x, int y) {
         return true;
     }
 
+    // Alternate-screen apps (including tmux compatibility mode) have no primary
+    // shell command-line model; leave the line unknown there and let the click
+    // keys pass through as before.
+    const bool line_known =
+        !pane->alt_screen && !pane->command_history.line_unknown();
+    const std::size_t line_cursor =
+        pane->command_history.cursor_codepoint_index();
+    const std::size_t line_total =
+        pane->command_history.EraseCountForCurrentLine();
+    if (line_known) {
+        const std::size_t remaining_right =
+            line_cursor <= line_total ? line_total - line_cursor : 0;
+        if (line_cursor > line_total ||
+            (move_left && key_count > line_cursor) ||
+            (!move_left && key_count > remaining_right)) {
+            // The tracked command line is shorter than the screen click
+            // implies; never inject partial arrow-key moves against a line
+            // model we can no longer trust.
+            pane->command_history.InvalidateCurrentLine();
+            CancelHistoryPopup();
+            if (HistoryRecallActiveForPane(pane)) {
+                ResetHistoryRecall();
+            }
+            return false;
+        }
+    }
+
     terminal::KeyEvent key;
     key.key = move_left ? terminal::Key::kLeft : terminal::Key::kRight;
     if (!QueueSessionKeyRepeated(key, key_count)) {
         return false;
     }
-    // the click moved the remote cursor away from the end of the
-    // tracked line. Local tracking no longer matches the shell's edit cursor,
-    // so invalidate it instead of letting Tab fill / history recall compute
-    // its DEL count for the whole line.
-    pane->command_history.InvalidateCurrentLine();
-    CancelHistoryPopup();
-    if (HistoryRecallActiveForPane(pane)) {
-        ResetHistoryRecall();
+    if (line_known) {
+        for (std::size_t step = 0; step < key_count; ++step) {
+            if (move_left) {
+                pane->command_history.MoveCursorLeft();
+            } else {
+                pane->command_history.MoveCursorRight();
+            }
+        }
+        // RC-06-1: a successful click moves the tracked caret instead of
+        // discarding the line, so history/path candidates stay available.
+        RefreshHistoryStateAfterLineEdit(pane);
+    } else {
+        pane->command_history.InvalidateCurrentLine();
+        CancelHistoryPopup();
+        if (HistoryRecallActiveForPane(pane)) {
+            ResetHistoryRecall();
+        }
     }
     return true;
 }
@@ -10954,6 +12052,7 @@ void AppWindow::ResetSelectionDrag() noexcept {
         pane->selection_drag_active = false;
         pane->selection_drag_button_up = 0;
     }
+    ClearTmuxCtrlClickGesture();
     ResetCommandClick();
     StopSelectionAutoScroll();
 }
@@ -10983,6 +12082,7 @@ void AppWindow::ClearSelectionForPane(SessionTab* pane) noexcept {
     const bool had_selection = pane->selection.HasAnchor() ||
                                (focused && !selection_spans_.empty());
     pane->selection.Clear();
+    pane->selection_alternate = false;
     if (focused) {
         selection_spans_.clear();
         ClearEditStatus();
@@ -11066,16 +12166,20 @@ void AppWindow::CopySelectionToClipboard() {
 
     std::string utf8;
     bool copied = false;
-    if (pane->read_only) {
+    if (pane->read_only || pane->selection_alternate) {
         if (!pane->last_frame) {
             SetEditStatus(L"copy failed: selection expired");
             return;
         }
         terminal::TerminalError error;
         try {
-            copied = terminal::CopyVisibleText(
-                pane->last_frame->screen, pane->selection.range(), &utf8,
-                &error);
+            copied = pane->selection_alternate
+                         ? terminal::CopyVisibleTextOnAlternateScreen(
+                               pane->last_frame->screen,
+                               pane->selection.range(), &utf8, &error)
+                         : terminal::CopyVisibleText(
+                               pane->last_frame->screen,
+                               pane->selection.range(), &utf8, &error);
         } catch (const std::bad_alloc&) {
             error.code = terminal::TerminalErrorCode::kAllocationFailure;
         } catch (...) {
@@ -11177,7 +12281,7 @@ void AppWindow::CopySelectionToClipboard() {
 }
 
 void AppWindow::PasteFromClipboard() {
-    // once close/stop starts, a new edit command must not read the
+    // D8: once close/stop starts, a new edit command must not read the
     // clipboard or append bytes to the dying input queue. An accelerator can
     // still reach this handler even when the menu item is grayed, so every
     // inactive-session branch must leave a visible reason instead of a silent
@@ -11262,11 +12366,11 @@ void AppWindow::PasteFromClipboard() {
         return;
     }
 
-    // classify after normalization and after the size caps, so an
-    // oversized payload is rejected without a prompt. Multi-line pastes always
-    // ask; control characters only ask outside bracketed paste, where they are
-    // literal payload instead of terminal commands.
-    // the safety prompt pumps messages; remember which pane the user
+    // P3-03b-2 / RC-06-6a: classify after normalization and after the size
+    // caps, so an oversized payload is rejected without a prompt. Outside
+    // bracketed paste multi-line or control characters ask; inside bracketed
+    // paste only multi-line payloads that also carry control characters ask.
+    // AUD-22: the safety prompt pumps messages; remember which pane the user
     // was pasting into so a switch during the modal cannot redirect the bytes.
     const std::uint32_t paste_pane_id = pane->id;
     const app::PasteSafetyInfo safety = app::ClassifyPaste(utf8);
@@ -11390,7 +12494,7 @@ void AppWindow::RequestScrollOffsetForPane(SessionTab* pane, int top_offset,
     }
 
     if (cancel_ime && pane == FocusedSessionPane()) {
-        // scrolling changes the visible line under the composition
+        // P1-08c: scrolling changes the visible line under the composition
         // anchor; cancel first so the candidate window cannot point at a stale
         // cell.
         CancelImeComposition();
@@ -11478,8 +12582,14 @@ void AppWindow::ApplyFrameScrollStateForPane(
 
     const bool alt_changed = pane->alt_screen != alt_screen;
     pane->alt_screen = alt_screen;
+    pane->alternate_scroll = alt_screen && frame.screen.alternate_scroll;
     if (alt_changed) {
-        // Entering/leaving the outer alternate screen invalidates
+        // RC-06-4: leaving the alternate screen clears any transient alt
+        // selection before the primary-screen view becomes active again.
+        if (!alt_screen) {
+            ClearSelectionForPane(pane);
+        }
+        // RC-05-2: entering/leaving the outer alternate screen invalidates
         // every previous probe result. A focused pane with the mode enabled
         // re-probes immediately on entry; leaving stops polling and fails
         // closed while the per-pane switch itself stays on.
@@ -11531,6 +12641,7 @@ void AppWindow::ResetScrollState() noexcept {
     Session().scroll_target_pending = false;
     Session().scroll_request_in_flight = false;
     Session().alt_screen = false;
+    Session().alternate_scroll = false;
     ClearTmuxProbeStateForPane(&Session());
     if (&Session() == FocusedSessionPane()) {
         RefreshTmuxProbeScheduling(hwnd_, false);
@@ -11750,6 +12861,7 @@ void AppWindow::BeginSessionStop(HWND hwnd, bool close_after_stop) {
         pane->scroll_target_pending = false;
         pane->scroll_request_in_flight = false;
         pane->alt_screen = false;
+        pane->alternate_scroll = false;
         pane->scrollbar_drag_active = false;
         pane->scrollbar_drag_button_up = 0;
     }
@@ -11775,7 +12887,7 @@ void AppWindow::BeginSessionStop(HWND hwnd, bool close_after_stop) {
         return;
     }
 
-    // the pane records demand; the window owns the single stop timer.
+    // AUD-11: the pane records demand; the window owns the single stop timer.
     pane->close_timer_active = true;
     SyncSessionCloseTimer(hwnd);
     if (session_close_timer_active_) {
@@ -11977,6 +13089,7 @@ void AppWindow::ClearPaneTextSnapshotForPendingFrame(SessionTab* pane) noexcept 
     pane->scroll_target_pending = false;
     pane->scroll_request_in_flight = false;
     pane->alt_screen = false;
+    pane->alternate_scroll = false;
     pane->missing_glyph_prompt = false;
     ClearTmuxProbeStateForPane(pane);
     if (pane == FocusedSessionPane()) {
@@ -12571,6 +13684,7 @@ void AppWindow::set_pane_selection_line_for_testing(
     }
     pane->visible_line_ids.clear();
     pane->selection.Clear();
+    pane->selection_alternate = false;
     if (line_id != 0) {
         pane->visible_line_ids.push_back(line_id);
         pane->selection.Begin(terminal::TextPoint{line_id, first_column});
@@ -12594,6 +13708,7 @@ void AppWindow::set_pane_scroll_for_testing(std::uint32_t pane_id,
     pane->scroll_max_offset = std::max(0, max_offset);
     pane->scroll_target_offset = std::max(0, target_offset);
     pane->alt_screen = alt_screen;
+    pane->alternate_scroll = false;
     if (hwnd_ != nullptr) {
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -12617,16 +13732,16 @@ void AppWindow::SetFontSizePoints(float points) {
         return;
     }
 
-    // the composition anchor/layout is tied to cell metrics. Cancel
+    // P1-08c: the composition anchor/layout is tied to cell metrics. Cancel
     // before rebuilding metrics so no old candidate box survives the reflow.
     CancelImeComposition();
 
-    // fixed rebuild order: glyph indices/faces are style-specific but
+    // P1-04d-1 fixed rebuild order: glyph indices/faces are style-specific but
     // the cache and grid are tied to the current font size, so clear before
     // recomputing metrics and reflowing the static sample.
     font_points_ = clamped;
-    // font-size changes may change which faces cover a PUA cell.
-    // every pane owns a glyph prompt, so clear them all.
+    // P1-04d-2: font-size changes may change which faces cover a PUA cell.
+    // P4-07 P3-3: every pane owns a glyph prompt, so clear them all.
     ClearAllPaneMissingGlyphPrompts();
     text_chain_.ClearGlyphCache();
     RebuildCellMetrics();
@@ -12724,9 +13839,9 @@ void AppWindow::MaybePromptStartFailure(
     MessageBoxW(hwnd, text.c_str(), L"sutty session", MB_OK | MB_ICONERROR);
 }
 
-// Appends the user-facing connection identity to the status line. The caller
-// passes the effective cwd (fresh tmux probe path, falling back to OSC 7 and
-// finally "cwd not reported" when neither is available).
+// Appends the user-facing connection identity to the status line. RC-05-3:
+// the caller passes the effective cwd (fresh tmux probe path, falling back to
+// OSC 7 and finally "cwd not reported" when neither is available).
 static void AppendSessionContext(wchar_t* buffer,
                           std::size_t size,
                           const SessionTab* tab,
@@ -12785,7 +13900,7 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
             ? focused_grid->rows
             : (pane.grid_rows != 0 ? pane.grid_rows : grid_layout_.rows);
     if (!text_chain_.ready()) {
-        // a missing font chain must not look ready. Keep
+        // SUT-31 / ADR-016 §5: a missing font chain must not look ready. Keep
         // the HRESULT visible so the placeholder grid has an actionable cause.
         const render::FontChainStatus& chain_status = text_chain_.status();
         const HRESULT error =
@@ -12808,7 +13923,7 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
             buffer,
             size,
             L"STATUS: missing glyphs — install a Powerline font "
-            L"font=%.0fpt",
+            L"(P2-08)  font=%.0fpt",
             static_cast<double>(font_points_));
     } else if (pane.worker != nullptr) {
         try {
@@ -12827,11 +13942,12 @@ void AppWindow::FormatStatusText(wchar_t* buffer, std::size_t size) const noexce
             }
             const wchar_t* state_name = session::SessionStateName(status.state);
             if (!end_text.empty()) {
-                // terminal reasons own the status bar; the text is
+                // P1-09a-2: terminal reasons own the status bar; the text is
                 // built from structured fields only and never from detail.
-                if (pane.alt_screen) {
-                    // selection/copy stay unavailable on the
-                    // alternate screen even after a read-only disconnect.
+                if (pane.alt_screen && !pane.tmux_compat_enabled) {
+                    // P1-09a-3: without tmux compatibility mode, selection/copy
+                    // stay unavailable on the alternate screen even after a
+                    // read-only disconnect.
                     swprintf_s(buffer, size,
                                L"%ls  copy unavailable on alt screen",
                                end_text.c_str());
@@ -12999,7 +14115,7 @@ bool AppWindow::RefreshDpi(HWND hwnd) {
         return false;
     }
 
-    // DPI changes rebuild cell metrics/grid; cancel before the old
+    // P1-08c: DPI changes rebuild cell metrics/grid; cancel before the old
     // composition anchor and candidate point become stale.
     CancelImeComposition();
 
@@ -13023,7 +14139,7 @@ bool AppWindow::RefreshDpi(HWND hwnd) {
         }
         throw;
     }
-    // DPI changes alter glyph rasterisation for every pane; clear
+    // P4-07 P3-3: DPI changes alter glyph rasterisation for every pane; clear
     // all per-pane prompt flags before the layout/repaint recomputes them.
     ClearAllPaneMissingGlyphPrompts();
 
@@ -13031,7 +14147,7 @@ bool AppWindow::RefreshDpi(HWND hwnd) {
         return true;
     }
 
-    // one settings change must trigger one layout pass. When the
+    // SUT-26: one settings change must trigger one layout pass. When the
     // DPI-implied outer size differs, SetWindowPos sends WM_SIZE synchronously
     // and the WM_SIZE handler already lays out, resizes the renderer and
     // invalidates. Only when the size does not change do we do that work here;
@@ -13126,7 +14242,7 @@ void AppWindow::RecoverD2D(HWND hwnd) {
 bool AppWindow::MenuCommandEnabled(CommandId command) const noexcept {
     switch (command) {
     case CommandId::kEditCopy:
-        // Copy is enabled only for a live selection. The worker and
+        // P1-07b-4: Copy is enabled only for a live selection. The worker and
         // clipboard may still fail at invocation time; those paths retain the
         // selection and surface a safe status message.
         {
@@ -13134,19 +14250,25 @@ bool AppWindow::MenuCommandEnabled(CommandId command) const noexcept {
             return focused != nullptr && focused->selection.HasSelection();
         }
     case CommandId::kEditPaste:
-        // Paste follows the same live-input gate as WM_CHAR. A
+        // P1-07c-2: Paste follows the same live-input gate as WM_CHAR. A
         // stopping/stopped session must not read the clipboard or enqueue.
         return SessionInputAllowed();
     case CommandId::kEditFind:
-        // search follows the focused pane and keeps the
+        // P4-07 P4-2: search follows the focused pane and keeps the P3-01d
         // primary-screen-only gate for that pane.
         {
             const SessionTab* pane = FocusedSessionPane();
             return pane != nullptr && pane->worker != nullptr &&
                    !pane->stop_pending && !pane->alt_screen;
         }
+    case CommandId::kEditToggleAutoSuggest:
+        return true;
+    case CommandId::kViewAlternateScrollWheel:
+        return true;
+    case CommandId::kEditShowSuggestions:
+        return FocusedSessionPane() != nullptr;
     case CommandId::kFileNewSession:
-        // menu entries share the same live-worker gate as + and the
+        // P2-06c-1: menu entries share the same live-worker gate as + and the
         // tab context menu. BuildMenu runs before hwnd_ exists; WM_INITMENUPOPUP
         // refreshes the item once the window is live.
         return CanStartNewSession();
@@ -13156,14 +14278,22 @@ bool AppWindow::MenuCommandEnabled(CommandId command) const noexcept {
         return CanSplitActivePane(SplitDirection::kRight);
     case CommandId::kSessionSplitDown:
         return CanSplitActivePane(SplitDirection::kBottom);
+    case CommandId::kSessionDuplicateNewTab:
+        return CanDuplicateConnection();
+    case CommandId::kSessionDuplicateSplitRight:
+        return CanDuplicateConnectionSplit(SplitDirection::kRight);
+    case CommandId::kSessionDuplicateSplitDown:
+        return CanDuplicateConnectionSplit(SplitDirection::kBottom);
+    case CommandId::kSessionTogglePaneMaximize:
+        return CanTogglePaneMaximize();
     case CommandId::kSessionClosePane:
         return CanCloseActivePane();
     case CommandId::kSessionTmuxCompat:
-        // A per-pane toggle, available while the focused pane's
+        // RC-05-2: a per-pane toggle, available while the focused pane's
         // worker is running; the check mark is refreshed by UpdateMenuState.
         return CanToggleTmuxCompatForFocusedPane();
     case CommandId::kSessionReconnect:
-        // manual reconnect applies to the focused pane
+        // P2-07d / P4-07 P4-2: manual reconnect applies to the focused pane
         // and is valid only after automatic backoff has exhausted.
         {
             const SessionTab* pane = FocusedSessionPane();
@@ -13229,6 +14359,18 @@ HMENU AppWindow::BuildMenu() {
                 TmuxCompatCheckedForFocusedPane()) {
                 flags |= MF_CHECKED;
             }
+            if (command.id == CommandId::kEditToggleAutoSuggest &&
+                history_popup_auto_show_) {
+                flags |= MF_CHECKED;
+            }
+            if (command.id == CommandId::kViewAlternateScrollWheel &&
+                alternate_scroll_wheel_enabled_) {
+                flags |= MF_CHECKED;
+            }
+            if (command.id == CommandId::kSessionTogglePaneMaximize &&
+                pane_maximized_for_testing()) {
+                flags |= MF_CHECKED;
+            }
             const std::wstring menu_text = CommandMenuText(command);
             if (AppendMenuW(
                     popup,
@@ -13275,6 +14417,29 @@ void AppWindow::UpdateMenuState(HMENU menu) {
                                        ? MF_CHECKED
                                        : MF_UNCHECKED)));
             }
+            if (command.id == CommandId::kEditToggleAutoSuggest) {
+                CheckMenuItem(menu, static_cast<UINT>(command.id),
+                              static_cast<UINT>(
+                                  MF_BYCOMMAND |
+                                  (history_popup_auto_show_ ? MF_CHECKED
+                                                            : MF_UNCHECKED)));
+            }
+            if (command.id == CommandId::kViewAlternateScrollWheel) {
+                CheckMenuItem(menu, static_cast<UINT>(command.id),
+                              static_cast<UINT>(
+                                  MF_BYCOMMAND |
+                                  (alternate_scroll_wheel_enabled_
+                                       ? MF_CHECKED
+                                       : MF_UNCHECKED)));
+            }
+            if (command.id == CommandId::kSessionTogglePaneMaximize) {
+                CheckMenuItem(menu, static_cast<UINT>(command.id),
+                              static_cast<UINT>(
+                                  MF_BYCOMMAND |
+                                  (pane_maximized_for_testing()
+                                       ? MF_CHECKED
+                                       : MF_UNCHECKED)));
+            }
         }
     }
 }
@@ -13289,13 +14454,17 @@ void AppWindow::HandleCommand(HWND hwnd, WPARAM wparam) {
         (command == CommandId::kSessionSplitRight ||
          command == CommandId::kSessionSplitDown ||
          command == CommandId::kSessionClosePane ||
-         command == CommandId::kSessionTmuxCompat)) {
+         command == CommandId::kSessionTmuxCompat ||
+         command == CommandId::kSessionDuplicateNewTab ||
+         command == CommandId::kSessionDuplicateSplitRight ||
+         command == CommandId::kSessionDuplicateSplitDown ||
+         command == CommandId::kSessionTogglePaneMaximize)) {
         // Modal dialogs (connection, host-key, about/help) suppress pane
         // commands even if a queued accelerator/menu message arrives.
         return;
     }
 
-    // menu commands and accelerators are user intent. Cancel the
+    // P1-08d-1: menu commands and accelerators are user intent. Cancel the
     // current composition before dispatching a command that may change focus,
     // font metrics, or the session lifecycle.
     CancelImeComposition();
@@ -13310,6 +14479,15 @@ void AppWindow::HandleCommand(HWND hwnd, WPARAM wparam) {
     case CommandId::kEditFind:
         OpenSearch(hwnd);
         break;
+    case CommandId::kEditToggleAutoSuggest:
+        ToggleHistoryPopupAutoShow();
+        break;
+    case CommandId::kViewAlternateScrollWheel:
+        ToggleAlternateScrollWheel();
+        break;
+    case CommandId::kEditShowSuggestions:
+        ShowCommandSuggestionsForFocusedPane();
+        break;
     case CommandId::kFileNewSession:
         // Accelerators bypass the grayed menu state. Re-check the live-worker
         // capacity before opening the connection dialog.
@@ -13318,7 +14496,7 @@ void AppWindow::HandleCommand(HWND hwnd, WPARAM wparam) {
             InvalidateStatusBar();
             break;
         }
-        // collect connection info first; cancel or failure leaves
+        // P4-07 P4-2: collect connection info first; cancel or failure leaves
         // existing tabs and focus untouched.
         StartNewSessionFromDialog();
         break;
@@ -13336,6 +14514,36 @@ void AppWindow::HandleCommand(HWND hwnd, WPARAM wparam) {
         if (CanSplitActivePane(SplitDirection::kBottom)) {
             StartSplitPaneFromDialog(SplitDirection::kBottom);
         }
+        break;
+    case CommandId::kSessionDuplicateNewTab:
+        if (!CanStartNewSession()) {
+            SetEditStatus(kLiveSessionCapacityStatus);
+            InvalidateStatusBar();
+        } else if (CanDuplicateConnection()) {
+            DuplicateFocusedConnectionNewTab();
+        } else {
+            SetEditStatus(L"当前无法复制连接");
+            InvalidateStatusBar();
+        }
+        break;
+    case CommandId::kSessionDuplicateSplitRight:
+        if (CanDuplicateConnectionSplit(SplitDirection::kRight)) {
+            DuplicateFocusedConnectionSplit(SplitDirection::kRight);
+        } else if (LiveSessionCount() >= session::kMaxLiveSessions) {
+            SetEditStatus(kLiveSessionCapacityStatus);
+            InvalidateStatusBar();
+        }
+        break;
+    case CommandId::kSessionDuplicateSplitDown:
+        if (CanDuplicateConnectionSplit(SplitDirection::kBottom)) {
+            DuplicateFocusedConnectionSplit(SplitDirection::kBottom);
+        } else if (LiveSessionCount() >= session::kMaxLiveSessions) {
+            SetEditStatus(kLiveSessionCapacityStatus);
+            InvalidateStatusBar();
+        }
+        break;
+    case CommandId::kSessionTogglePaneMaximize:
+        (void)TogglePaneMaximize();
         break;
     case CommandId::kSessionClosePane:
         if (CanCloseActivePane()) {
@@ -13654,7 +14862,7 @@ void AppWindow::OnPaint(HWND hwnd) {
                 } else {
                     grid_damage_.Clear();
                 }
-                // a plain GetDC has the full client clip, unlike the
+                // SUT-37: a plain GetDC has the full client clip, unlike the
                 // BeginPaint DC whose clip is the update region. Using it
                 // avoids relying on GDI clip-region reset semantics on Win7.
 #ifdef SUTTY_D2D_TEST_HOOKS
@@ -13689,7 +14897,7 @@ void AppWindow::OnPaint(HWND hwnd) {
             grid_damage_.Clear();
             gdi_painted = true;
         } else {
-            // a pane skipped because SaveDC/IntersectClipRect failed
+            // AUD-89: a pane skipped because SaveDC/IntersectClipRect failed
             // is blank this frame; keep damage dirty and retry instead of
             // reporting a successful paint.
             grid_damage_.MarkAll();
@@ -14242,7 +15450,7 @@ void AppWindow::PaintD2DSelection(
         return;
     }
 
-    // seam: spans are already resolved to grid rows/columns. Clamp
+    // P1-04c-3 seam: spans are already resolved to grid rows/columns. Clamp
     // them to the grid here so a bad/test-only span cannot paint into the shell.
     for (const SelectionSpan& span : spans) {
         if (span.row >= grid.rows ||
@@ -14338,12 +15546,12 @@ bool AppWindow::PrepareD2DText(const SessionTab& pane,
             *built = true;
         }
 
-        // a successful build with missing glyphs raises the status-bar
+        // P1-04d-2: a successful build with missing glyphs raises the status-bar
         // prompt once. Each pane owns its own flag; the status bar aggregates.
         if (out->missing_glyphs > 0) {
             if (!pane.missing_glyph_prompt) {
                 const_cast<SessionTab&>(pane).missing_glyph_prompt = true;
-                // the D2D pass may be the only invalidated area. Ask for
+                // SUT-30: the D2D pass may be the only invalidated area. Ask for
                 // a status-bar pass so the prompt cannot stay hidden until an
                 // unrelated shell invalidation happens.
                 if (hwnd_ != nullptr && layout_.valid) {
@@ -14546,7 +15754,7 @@ void AppWindow::DrawD2DTextBuild(const render::TextRunBuildResult& built) {
         glyph_run.isSideways = FALSE;
         glyph_run.bidiLevel = 0;
         renderer_.DrawGlyphRun(glyph_run, text_run.baseline_origin, text_run.color);
-        // missing exact Bold face -> redraw the same normal-face run
+        // P1-04c-4: missing exact Bold face -> redraw the same normal-face run
         // one DIP to the right. Decorations and tofu are deliberately outside
         // this loop, so they stay single-pass.
         if (text_run.synthetic_bold) {
@@ -14556,13 +15764,13 @@ void AppWindow::DrawD2DTextBuild(const render::TextRunBuildResult& built) {
         }
     }
 
-    // underline and strikethrough are filled rectangles, not font
+    // P1-04c-1: underline and strikethrough are filled rectangles, not font
     // decorations, so fallback faces and shaped clusters share the same grid.
     for (const render::TextDecoration& decoration : built.decorations) {
         renderer_.FillRect(decoration.rect, decoration.color);
     }
 
-    // missing cells stay visible as 1-DIP hollow tofu boxes.
+    // P1-04b-4: missing cells stay visible as 1-DIP hollow tofu boxes.
     for (const render::TextTofuBox& tofu : built.tofu_boxes) {
         renderer_.DrawRect(tofu.rect, tofu.color, 1.0f);
     }
@@ -14593,7 +15801,7 @@ bool AppWindow::BuildD2DCursorText(const SessionTab& pane,
     single.rows[0].cells.resize(1);
     single.rows[0].cells[0] = source;
     single.rows[0].cells[0].color = ToD2DColor(kCursorTextColor);
-    // the cursor-cell background was already painted by the body
+    // P3-04b-1: the cursor-cell background was already painted by the body
     // build; repainting it here would cover the block cursor fill.
     single.rows[0].cells[0].background_set = false;
 
@@ -14633,7 +15841,7 @@ bool AppWindow::PaintD2DCursor(const SessionTab& pane,
         if (!layout_.valid || !grid.valid || !pane.cursor.visible) {
             return true;
         }
-        // while an IME preview is visible (or a result is about to be
+        // P1-08b: while an IME preview is visible (or a result is about to be
         // committed) the inline composition caret is the only caret. Keep the
         // normal block for START before the first COMPSTR and for an empty or
         // truncated preview, so a suppressed system composition window cannot
@@ -14732,7 +15940,7 @@ HBRUSH AppWindow::BrushFor(COLORREF color) {
         }
     }
     if (slot < 0) {
-        // adds selection and scrollbar colours to the GDI path. Keep the
+        // F-05 adds selection and scrollbar colours to the GDI path. Keep the
         // fixed cache bounded by evicting one entry instead of silently
         // dropping the brush, which would make those layers invisible.
         slot = 0;
@@ -14979,7 +16187,7 @@ bool AppWindow::PaintGdiGrid(HDC dc) {
         CollectActivePaneViews(views, kMaxPanesPerTab);
     const bool clip_panes = view_count > 1;
     bool all_painted = true;
-    // the GDI path mirrors the D2D layer order. Cell backgrounds sit
+    // F-05: the GDI path mirrors the D2D layer order. Cell backgrounds sit
     // above the shell, selection/search overlays sit above them, text sits
     // above the overlays, and the scrollbar/cursor are painted last so they
     // can cover the outermost cells. Each pane is clipped to its own rect.
@@ -15322,7 +16530,7 @@ void AppWindow::PaintText(HDC dc) {
             SelectObject(dc, plus_old_font);
         }
 
-        // edge paging affordances exist only while tabs overflow.
+        // P2-01b-5b: edge paging affordances exist only while tabs overflow.
         // Boundary buttons stay drawn but muted, matching the + disabled state
         // so the control does not disappear or move after every scroll step.
         if (TabStripHasOverflow()) {

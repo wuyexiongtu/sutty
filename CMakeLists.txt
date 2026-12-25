@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(sutty VERSION 0.1.1 LANGUAGES C CXX)
+project(sutty VERSION 0.1.2 LANGUAGES C CXX)
 
 if(WIN32)
     enable_language(RC)
@@ -26,7 +26,7 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
-# Portable install layout and CPack ZIP. Packaging is opt-in: a plain
+# Portable install layout and CPack ZIP (AUD-39). Packaging is opt-in: a plain
 # configure/build/CTest never invokes CPack. Use the release configure preset
 # (win7-x64-dist-release, BUILD_TESTING=OFF) before running `cpack -C Release`.
 if(WIN32)

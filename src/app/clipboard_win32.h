@@ -4,7 +4,7 @@
 
 namespace sutty {
 
-// Win32 CF_UNICODETEXT adapter. The caller owns the UI-thread
+// P1-07c-1: Win32 CF_UNICODETEXT adapter. The caller owns the UI-thread
 // contract; this class only performs one clipboard operation at a time.
 class Win32Clipboard final : public Clipboard {
 public:

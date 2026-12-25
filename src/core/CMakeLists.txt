@@ -20,7 +20,7 @@ target_include_directories(sutty_core
 
 sutty_apply_win7_defaults(sutty_core)
 
-# diagnostics exist only in Debug. Release call sites inline to no-ops.
+# P1-09b: diagnostics exist only in Debug. Release call sites inline to no-ops.
 target_compile_definitions(sutty_core
     PUBLIC
         $<$<CONFIG:Debug>:SUTTY_DIAGNOSTICS>

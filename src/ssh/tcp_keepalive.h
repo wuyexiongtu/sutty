@@ -1,6 +1,6 @@
 #pragma once
 
-// bounded TCP keepalive for an established SSH socket. The socket is
+// P2-07b-1: bounded TCP keepalive for an established SSH socket. The socket is
 // still owned by the caller; this helper only changes socket options and never
 // closes or replaces it.
 
@@ -13,7 +13,7 @@
 
 namespace sutty::net {
 
-// Production defaults are fixed. Tests may pass
+// Production defaults are frozen by docs/p2-07-contract.md. Tests may pass
 // shorter values through SshEndpointConfig::keepalive; the UI never exposes
 // this object.
 struct TcpKeepAliveConfig {

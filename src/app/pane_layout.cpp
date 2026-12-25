@@ -92,6 +92,8 @@ void LayoutNode(const PaneNode* node,
                 unsigned cell_width,
                 unsigned cell_height,
                 bool multi_pane,
+                std::uint32_t path_bits,
+                unsigned path_depth,
                 PaneLayout* layout) {
     if (node == nullptr || layout == nullptr) {
         return;
@@ -109,11 +111,22 @@ void LayoutNode(const PaneNode* node,
         SplitParentRect(rect, node->axis, node->ratio_permille, dpi);
     if (split.has_divider) {
         layout->dividers.push_back(split.divider);
+        PaneDividerInfo info;
+        info.rect = split.divider;
+        info.parent_rect = rect;
+        info.axis = node->axis;
+        info.path_bits = path_bits;
+        info.path_depth = path_depth;
+        info.ratio_permille = node->ratio_permille;
+        info.thickness = node->axis == SplitAxis::kColumns
+                             ? split.divider.right - split.divider.left
+                             : split.divider.bottom - split.divider.top;
+        layout->divider_infos.push_back(info);
     }
     LayoutNode(node->first.get(), split.first, dpi, cell_width, cell_height,
-               multi_pane, layout);
+               multi_pane, (path_bits << 1u), path_depth + 1u, layout);
     LayoutNode(node->second.get(), split.second, dpi, cell_width, cell_height,
-               multi_pane, layout);
+               multi_pane, (path_bits << 1u) | 1u, path_depth + 1u, layout);
 }
 
 }  // namespace
@@ -134,8 +147,8 @@ PaneLayout ComputePaneLayout(const RECT& canvas,
         return layout;
     }
     const bool multi_pane = tree.pane_count() > 1;
-    LayoutNode(tree.root(), canvas, dpi, cell_width, cell_height, multi_pane,
-               &layout);
+    LayoutNode(tree.root(), canvas, dpi, cell_width, cell_height, multi_pane, 0u,
+               0u, &layout);
     layout.valid = !layout.entries.empty();
     return layout;
 }

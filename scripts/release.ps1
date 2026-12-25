@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string] $Exe = 'build\win7-x64-dist-release\src\app\Release\sutty.exe',
     [string] $OutDir = 'build\release',
     [string] $ExpectedVersion = '',
@@ -28,7 +28,7 @@ try {
         throw '无法确定版本：请传 -ExpectedVersion，或先完成 win7-x64-dist-release 配置。'
     }
 
- # the gate build (win7-x64-release) keeps BUILD_TESTING=ON, which
+    # AUD-80: the gate build (win7-x64-release) keeps BUILD_TESTING=ON, which
     # compiles test hooks into sutty_app/sutty_render. Refuse to publish an exe
     # that came from such a tree.
     function Assert-NoTestHooksBuild {

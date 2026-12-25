@@ -21,7 +21,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Resolve vcpkg baseline and prepare cache directories
         id: vcpkg
@@ -38,7 +38,7 @@ jobs:
           }
 
       - name: Restore vcpkg checkout cache
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           # Only the git metadata is cached; the working tree is repopulated by
           # `git checkout --force` in the bootstrap step.
@@ -48,7 +48,7 @@ jobs:
             vcpkg-git-${{ runner.os }}-
 
       - name: Restore vcpkg downloads cache
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: deps/vcpkg-downloads
           key: vcpkg-downloads-${{ runner.os }}-${{ steps.vcpkg.outputs.baseline }}-${{ hashFiles('third_party/vcpkg.json') }}
@@ -57,7 +57,7 @@ jobs:
             vcpkg-downloads-${{ runner.os }}-
 
       - name: Restore vcpkg binary cache
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: deps/vcpkg-bincache
           key: vcpkg-bincache-${{ runner.os }}-x64-windows-static-${{ steps.vcpkg.outputs.baseline }}-${{ hashFiles('third_party/vcpkg-configuration.json', 'third_party/vcpkg.json', 'third_party/overlays/**/*', 'third_party/versions.json') }}
@@ -120,7 +120,7 @@ jobs:
 
       - name: Upload CI logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: win7-x64-logs
           path: |

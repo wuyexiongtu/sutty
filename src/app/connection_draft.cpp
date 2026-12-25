@@ -486,6 +486,114 @@ bool BuildSshSessionConfig(ConnectionDraft draft,
     return true;
 }
 
+bool SshConfigHasReusableCredentials(
+    const ssh::SshSessionConfig& config) noexcept {
+    const auto proxy_ok = [](const ssh::SshProxyConfig& proxy) noexcept {
+        if (proxy.type != ssh::SshProxyType::kHttpConnect &&
+            proxy.type != ssh::SshProxyType::kSocks5) {
+            return false;
+        }
+        if (IsBlank(proxy.host) || proxy.host.size() > kMaxHostLength ||
+            proxy.port == 0 || HasControlCharacter(proxy.host)) {
+            return false;
+        }
+        if (proxy.auth_method == ssh::SshProxyAuthMethod::kNone) {
+            return true;
+        }
+        if (proxy.auth_method !=
+            ssh::SshProxyAuthMethod::kUsernamePassword) {
+            return false;
+        }
+        return !IsBlank(proxy.username) &&
+               proxy.username.size() <= kMaxUserLength &&
+               !HasControlCharacter(proxy.username) &&
+               !proxy.password.empty();
+    };
+    const auto endpoint_ok = [&proxy_ok](
+                                 const ssh::SshEndpointConfig& endpoint) {
+        if (IsBlank(endpoint.host) || endpoint.host.size() > kMaxHostLength ||
+            HasControlCharacter(endpoint.host) || endpoint.port == 0 ||
+            IsBlank(endpoint.user) || endpoint.user.size() > kMaxUserLength ||
+            HasControlCharacter(endpoint.user)) {
+            return false;
+        }
+        for (const ssh::SshProxyConfig& proxy :
+             endpoint.proxy_chain.proxies) {
+            if (!proxy_ok(proxy)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto auth_ok = [](const ssh::SshAuthConfig& auth) noexcept {
+        switch (auth.method) {
+            case ssh::SshAuthMethod::kPassword:
+                return !auth.password.empty();
+            case ssh::SshAuthMethod::kPublicKey:
+                return !IsBlank(auth.private_key_path);
+            case ssh::SshAuthMethod::kKeyboardInteractive:
+            default:
+                return false;
+        }
+    };
+
+    if (!endpoint_ok(config.endpoint) || !auth_ok(config.auth)) {
+        return false;
+    }
+    for (const ssh::SshJumpHopConfig& jump : config.jumps) {
+        if (!endpoint_ok(jump.endpoint) || !auth_ok(jump.auth)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+ConnectionDraft MakePrefillDraftFromSshConfig(
+    const ssh::SshSessionConfig& config) {
+    ConnectionDraft draft;
+    draft.host = config.endpoint.host;
+    draft.port = config.endpoint.port;
+    draft.user = config.endpoint.user;
+    draft.auth_method = config.auth.method;
+    draft.private_key_path = config.auth.private_key_path;
+    draft.public_key_path = config.auth.public_key_path;
+
+    const auto append_proxy = [&draft](const ssh::SshProxyConfig& proxy) {
+        ConnectionChainNode node;
+        node.kind = ConnectionChainNodeKind::kProxy;
+        node.proxy.type = proxy.type;
+        node.proxy.host = proxy.host;
+        node.proxy.port = proxy.port;
+        node.proxy.auth_method = proxy.auth_method;
+        if (proxy.auth_method ==
+            ssh::SshProxyAuthMethod::kUsernamePassword) {
+            node.proxy.username = proxy.username;
+        }
+        draft.chain.push_back(std::move(node));
+    };
+
+    for (const ssh::SshJumpHopConfig& jump : config.jumps) {
+        for (const ssh::SshProxyConfig& proxy :
+             jump.endpoint.proxy_chain.proxies) {
+            append_proxy(proxy);
+        }
+        ConnectionChainNode node;
+        node.kind = ConnectionChainNodeKind::kJump;
+        node.jump.endpoint.host = jump.endpoint.host;
+        node.jump.endpoint.port = jump.endpoint.port;
+        node.jump.endpoint.user = jump.endpoint.user;
+        node.jump.auth.method = jump.auth.method;
+        node.jump.auth.private_key_path = jump.auth.private_key_path;
+        node.jump.auth.public_key_path = jump.auth.public_key_path;
+        draft.chain.push_back(std::move(node));
+    }
+    for (const ssh::SshProxyConfig& proxy :
+         config.endpoint.proxy_chain.proxies) {
+        append_proxy(proxy);
+    }
+    return draft;
+}
+
 #ifdef SUTTY_D2D_TEST_HOOKS
 void FailNextConnectionDraftValidationMessageForTesting() noexcept {
     g_fail_next_validation_message_for_testing.store(

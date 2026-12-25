@@ -10,7 +10,7 @@ struct ReleaseAttempt {
     int last_error = 0;
 };
 
-// libssh2 channel/session frees can return LIBSSH2_ERROR_EAGAIN while
+// R-03: libssh2 channel/session frees can return LIBSSH2_ERROR_EAGAIN while
 // the resource is still owned by libssh2. Callers must keep the pointer until
 // a zero return; this helper makes that bounded retry policy testable without
 // a real socket or a live libssh2 session.

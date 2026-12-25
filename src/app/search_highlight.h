@@ -8,7 +8,7 @@
 
 namespace sutty {
 
-// a search match resolved to the current viewport. The painter only
+// P3-01d-2: a search match resolved to the current viewport. The painter only
 // consumes rows/columns; it never re-scans the scrollback on the UI thread.
 struct SearchHighlightSpan {
     unsigned row = 0;

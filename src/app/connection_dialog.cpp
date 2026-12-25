@@ -1158,7 +1158,7 @@ constexpr short kRowPitch =
     static_cast<short>(kLabelHeight + kLabelGap + kFieldHeight + kRowGap);
 constexpr short kFormTop = 40;
 
-// target fields, then the ordered chain editor (list + add/move/delete
+// RC-04-4: target fields, then the ordered chain editor (list + add/move/delete
 // actions + selected-node form), then the dialog error row. Only the selected
 // node editor kind is visible, so targeting a direct connection does not reserve
 // space for proxy or jump detail rows.
@@ -2114,7 +2114,7 @@ void UpdateAuthFields(DialogState* state) {
         SendDlgItemMessageW(state->hwnd, kAuthCombo, CB_GETCURSEL, 0, 0);
     const bool public_key = selection == 1;
     if (public_key != state->target_auth_public) {
-        // switching target authentication must not leave the unused
+        // R-10: switching target authentication must not leave the unused
         // secret in either the hidden edit control or the draft. Mirror the
         // jump-hop cleanup, but keep private_key_path: it is not a secret and
         // may be reused when switching back.
@@ -2702,7 +2702,7 @@ bool ReadDraftFromControls(DialogState* state, ConnectionDraft* draft,
         }
         void Dismiss() noexcept { active = false; }
     };
-    // validation can allocate an error message and throw. Keep the
+    // AUD-100: validation can allocate an error message and throw. Keep the
     // working chain recoverable until validation has completed so an OOM
     // cannot silently drop configured jumps/proxies and allow direct connect.
     parsed.chain = std::move(state->draft.chain);

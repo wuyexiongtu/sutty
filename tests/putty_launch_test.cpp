@@ -17,8 +17,8 @@ void Check(bool condition, const char* name) {
 sutty::PuttySessionInfo BaseSession() {
     sutty::PuttySessionInfo info;
     info.host = L"example.com";
-    info.port = 2222;
-    info.user = L"demo";
+    info.port = 50022;
+    info.user = L"jm";
     return info;
 }
 
@@ -48,7 +48,7 @@ void TestPasswordAuth() {
     Check(plan.key_file_support == sutty::PuttyKeyFileSupport::kNone,
           "pw_support");
     Check(plan.draft.host == L"example.com" &&
-              plan.draft.port == 2222 && plan.draft.user == L"demo",
+              plan.draft.port == 50022 && plan.draft.user == L"jm",
           "pw_fields");
     Check(plan.draft.auth_method == sutty::ssh::SshAuthMethod::kPassword,
           "pw_auth");
@@ -102,7 +102,7 @@ void TestPpkFallback() {
     Check(plan.draft.auth_method == sutty::ssh::SshAuthMethod::kPassword,
           "ppk_auth_fallback");
     Check(plan.draft.host == L"example.com" &&
-              plan.draft.port == 2222 && plan.draft.user == L"demo",
+              plan.draft.port == 50022 && plan.draft.user == L"jm",
           "ppk_prefill_fields");
     Check(plan.draft.private_key_path.empty(), "ppk_no_key_prefill");
     Check(plan.draft.password.empty() && plan.draft.passphrase.empty(),

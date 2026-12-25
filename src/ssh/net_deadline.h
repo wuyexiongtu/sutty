@@ -1,8 +1,9 @@
 #pragma once
 
-// Bounded DNS/TCP connection helper.
+// Product copy of the bounded DNS/TCP connection helper proven in P0-04.
 // The deadline is absolute and starts before name resolution. Keep this
-// header independent of higher layers; src/ssh is the only consumer.
+// header independent of the spike tree; src/ssh is the only consumer in
+// P1-05a.
 
 #include <winsock2.h>
 #include <ws2tcpip.h>

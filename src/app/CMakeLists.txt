@@ -13,6 +13,8 @@ add_library(sutty_app STATIC
     tmux_compat.h
     remote_history.cpp
     remote_history.h
+    shared_history.cpp
+    shared_history.h
     commands.cpp
     connection_draft.cpp
     connection_draft.h

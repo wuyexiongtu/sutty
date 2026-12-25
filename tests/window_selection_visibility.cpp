@@ -187,7 +187,7 @@ Scan ScanPixels(const Capture& capture, const RECT& area) {
             if (red + green + blue < 220) {
                 ++scan.cursor_dark;
             }
-            // opaque overlay colours. D2D FillRectangle preserves
+            // P1-07a-3: opaque overlay colours. D2D FillRectangle preserves
             // the numeric channel values for these software-target frames.
             if (std::abs(red - 28) <= 3 && std::abs(green - 31) <= 3 &&
                 std::abs(blue - 36) <= 3) {
@@ -258,13 +258,11 @@ int main() {
     const HWND hwnd = window.hwnd();
     RECT window_rect{0, 0, 960, 640};
     AdjustWindowRectEx(&window_rect, WS_OVERLAPPEDWINDOW, TRUE, 0);
-    // Keep the whole client area on-screen; a smaller hosted desktop clips
-    // the right/bottom edges and leaves them unpainted in captures.
     SetWindowPos(
         hwnd,
         nullptr,
-        0,
-        0,
+        100,
+        100,
         window_rect.right - window_rect.left,
         window_rect.bottom - window_rect.top,
         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -347,7 +345,7 @@ int main() {
             : Scan{};
     ReleaseCapture(cursor);
 
-    // the D2D layer paints an opaque track/thumb over the grid's
+    // P1-07a-3: the D2D layer paints an opaque track/thumb over the grid's
     // right edge. The same geometry exists in the GDI gesture test; this capture
     // proves the D2D path actually reaches the screen and disappears at max=0.
     window.set_scroll_state_for_testing(40, 0);

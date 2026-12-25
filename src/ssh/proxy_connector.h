@@ -1,12 +1,12 @@
 #pragma once
 
-// production HTTP CONNECT connector.
+// P2-04a-1 production HTTP CONNECT connector.
 //
 // The connector owns only the proxy leg: it connects to the proxy, sends the
 // CONNECT request, consumes exactly the response headers, and returns the
 // already-forwarded socket. SSH handshake and host-key verification remain in
 // SshTransport. The reusable ProxyConnector interface is also intended for the
-// jump-host path.
+// P2-05 jump-host path.
 
 #include <chrono>
 #include <cstdint>
@@ -60,7 +60,7 @@ public:
         const std::string& target_host, int target_port,
         sutty::net::Clock::time_point deadline) = 0;
 
-    // chained dialing: run one proxy handshake over an already
+    // RC-04-2 chained dialing: run one proxy handshake over an already
     // connected stream whose peer is the proxy server. HTTP CONNECT sends
     // credentials only when send_http_basic_auth is true; a 407 Basic
     // challenge is returned as failure=kAuth/code=407/basic_challenge=true.

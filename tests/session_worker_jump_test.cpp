@@ -221,7 +221,7 @@ Env ReadEnv() {
         return env;
     }
 
-    // requires a target that is reachable only through the jump VM's
+    // P2-05c requires a target that is reachable only through the jump VM's
     // loopback. Do not silently fall back to the jump port: that port is
     // reachable from the host and would invalidate the jump-path proof.
     const std::string target_port_text =
@@ -506,7 +506,7 @@ struct ObservedHost {
     }
 };
 
-// deterministic cancel point without poking worker internals.
+// P2-05c-4a: deterministic cancel point without poking worker internals.
 // The host-key verifier runs on the worker thread, so calling RequestStop
 // there proves cancellation at a real jump-path boundary rather than racing
 // Start() from the test thread.
@@ -675,7 +675,7 @@ void FillAuth(sutty::ssh::SshAuthConfig* auth, const AuthEnv& env,
 void FillWrongPasswordAuth(sutty::ssh::SshAuthConfig* auth) {
     auth->ClearSecrets();
     auth->method = sutty::ssh::SshAuthMethod::kPassword;
-    auth->password = L"wrong-password";
+    auth->password = L"p2-05c-c3-wrong-password";
     auth->private_key_path.clear();
     auth->public_key_path.clear();
     auth->passphrase.clear();
@@ -841,7 +841,7 @@ bool RunSuccessCase(const Env& env,
     return ok;
 }
 
-// real chain matrix. Gated by SUTTY_TEST_CHAIN_MATRIX=1 so the
+// RC-04-2 real chain matrix. Gated by SUTTY_TEST_CHAIN_MATRIX=1 so the
 // existing single-jump contract run stays unchanged unless the Ubuntu proxy
 // fixtures (3128/3129/1080/1081) are expected to be available.
 bool RunRc04ChainMatrix(const Env& env) {
@@ -1036,7 +1036,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= run_case("jump2_socks5_auth", std::move(config),
                        &target_observed, &jump_observed, 2);
     }
-    // 3: jump -> target ingress proxy -> target.
+    // RC-04-5 §9.3: jump -> target ingress proxy -> target.
     {
         ObservedHost target_observed;
         ObservedHost jump_observed;
@@ -1047,7 +1047,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= run_case("jump_socks5_auth", std::move(config),
                        &target_observed, &jump_observed, 1);
     }
-    // 3 deep chain (5 intermediate nodes):
+    // RC-04-5 §9.3 deep chain (5 intermediate nodes):
     // HTTP Basic proxy -> jump1(password auth) -> SOCKS5 auth proxy ->
     // jump2(public-key auth) -> HTTP Basic proxy -> target.
     {
@@ -1068,7 +1068,7 @@ bool RunRc04ChainMatrix(const Env& env) {
                        &jump_observed, 2);
     }
 
-    // cancel requested while the second jump verifies its host key
+    // RC-04-3: cancel requested while the second jump verifies its host key
 // stops the chain before the target is dialed and releases everything.
     {
         bool cancel_ok = true;
@@ -1147,7 +1147,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= cancel_ok;
     }
 
-    // in-place reconnect rebuilds the complete two-jump chain from
+    // RC-04-3: in-place reconnect rebuilds the complete two-jump chain from
     // the first node (new sessions, bridges and listeners) while keeping the
     // tab's in-memory credentials until stop.
     {
@@ -1233,7 +1233,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= reconnect_ok;
     }
 
-    // failure attribution and lifecycle cleanup on a real multi-hop
+    // RC-04-3: failure attribution and lifecycle cleanup on a real multi-hop
     // chain. Jump 2 authenticates with a wrong password; the error must name
     // jump 2/2 and stop before dialing the target.
     {
@@ -1303,7 +1303,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= failure_ok;
     }
 
-    // target ingress chain fails on its first of two proxies; error
+    // RC-04-3: target ingress chain fails on its first of two proxies; error
     // reports target proxy 1/2 and leaves no bridge/listener behind.
     {
         bool failure_ok = true;
@@ -1361,7 +1361,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= failure_ok;
     }
 
-    // 5/.6: attribution at every jump and proxy layer, public
+    // RC-04-5 §9.5/§9.6: attribution at every jump and proxy layer, public
     // FormatSshError tokens, user-facing text, secret cleanup and resource
     // release after a real multi-hop failure.
     auto format_session_error = [](const SessionError& error) {
@@ -1681,7 +1681,7 @@ bool RunRc04ChainMatrix(const Env& env) {
         ok &= stall_ok;
     }
 
-    // 4: each jump and the target is prompted independently. A
+    // RC-04-5 §9.4: each jump and the target is prompted independently. A
     // rejection/change stops immediately and never dials later nodes.
     auto run_hostkey_failure =
         [&](const char* label, const char* fail_at,
@@ -2393,7 +2393,7 @@ ProxyEnv LocalProxy(SshProxyType type, std::uint16_t port) {
 
 bool RunHttpProxyAuthFailureCase(const Env& env) {
     ProxyEnv wrong = env.proxy;
-    wrong.password = L"wrong-proxy-secret";
+    wrong.password = L"p2-05c-c3-wrong-proxy-secret";
     return RunProxyFailureCase(env, wrong, "http_proxy_auth",
                                SshStage::kProxyAuth,
                                SshErrorSource::kProxy, 407, nullptr);
@@ -2438,7 +2438,7 @@ bool RunSocks5ProxyAuthFailureCase(const Env& env) {
         LocalProxy(SshProxyType::kSocks5, server.port());
     proxy.auth_method = SshProxyAuthMethod::kUsernamePassword;
     proxy.username = L"proxy-user";
-    proxy.password = L"socks-dummy-password";
+    proxy.password = L"p2-05c-c3-socks-dummy-password";
     return RunProxyFailureCase(env, proxy, "socks5_proxy_auth",
                                SshStage::kProxyAuth,
                                SshErrorSource::kProxy, 1, &server);
@@ -2536,7 +2536,7 @@ bool RunTargetHostKeyFailureCase(const Env& env) {
     return ok;
 }
 
-// cancel is requested from a real host-key verifier. Jump-key
+// P2-05c-4a: cancel is requested from a real host-key verifier. Jump-key
 // cancellation must never reach the bridge/target; target-key cancellation
 // has already exercised the bridge and target socket. Both must end as a
 // user stop with all credentials cleared and no worker thread/listener left.
@@ -2666,7 +2666,7 @@ bool RunRunningCancelCycle(const Env& env, unsigned baseline_threads,
 }
 
 // Eight real start/running/stop cycles are the same fan-out count as the
-// gate. Resource counts are taken at rest so a thread, listener or
+// Phase 2 gate. Resource counts are taken at rest so a thread, listener or
 // handle retained by one worker cannot hide behind the next session.
 bool RunCancelRunningCycles(const Env& env, unsigned cycles) {
     const unsigned baseline_threads = CurrentThreadCount();
@@ -2729,7 +2729,7 @@ bool RunCancelMatrix(const Env& env, int* jump_out, int* target_out,
 int main() {
     const Env env = ReadEnv();
     if (!env.available) {
-        // exit 77 matches SKIP_RETURN_CODE so CTest reports Skipped
+        // AUD-19: exit 77 matches SKIP_RETURN_CODE so CTest reports Skipped
         // instead of a fake PASS; never print exit=0 on the skip path.
         std::printf("session_worker_jump skip=1 real=0 reason=missing_env\n");
         return 77;

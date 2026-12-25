@@ -2,7 +2,7 @@
 
 namespace sutty {
 
-// Process exit codes; keep these values stable.
+// Process exit codes, frozen in docs/phase-4/p4-03-crash-policy.md (P4-03 a-1).
 inline constexpr int kExitOk = 0;
 inline constexpr int kExitStartupFailure = 1;
 inline constexpr int kExitOutOfMemory = 2;

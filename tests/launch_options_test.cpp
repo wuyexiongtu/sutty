@@ -101,10 +101,10 @@ int main() {
     ok &= CheckRejected("mode1.port_rejected",
                         {L"--port", L"22"});
     ok &= CheckRejected("mode1.user_rejected",
-                        {L"--user", L"demo"});
+                        {L"--user", L"jm"});
     ok &= CheckRejected("mode1.full_rejected",
-                        {L"--host", L"example.test", L"--port", L"2222",
-                         L"--user", L"demo"});
+                        {L"--host", L"example.test", L"--port", L"50022",
+                         L"--user", L"jm"});
     ok &= CheckRejected("mode1.mixed_rejected",
                         {L"--host", L"a", L"-load", L"s"});
 
@@ -122,15 +122,15 @@ int main() {
     ok &= CheckBool(
         "putty.full",
         Parse({L"-ssh", L"-load", L"WinSCP temporary session", L"-P",
-               L"2222", L"-l", L"demo", L"-ssh"},
+               L"50022", L"-l", L"jm", L"-ssh"},
               &options, &error),
         true);
     ok &= CheckBool("putty.full.mode",
                     options.mode == LaunchMode::kPuttyCompat, true);
     ok &= CheckBool("putty.full.ssh", options.putty_ssh, true);
-    ok &= CheckBool("putty.full.port", options.port == 2222, true);
+    ok &= CheckBool("putty.full.port", options.port == 50022, true);
     ok &= CheckBool("putty.full.port_flag", options.has_port, true);
-    ok &= CheckWide("putty.full.user", options.user, L"demo");
+    ok &= CheckWide("putty.full.user", options.user, L"jm");
     ok &= CheckBool("putty.full.user_flag", options.has_user, true);
     ok &= CheckBool(
         "putty.order",
@@ -244,12 +244,12 @@ int main() {
         LaunchOptionsError parse_error;
         ok &= CheckBool(
             "putty.pw_ignored_keeps_overrides",
-            Parse({L"-load", L"s", L"-pw", secret, L"-P", L"2222", L"-l",
-                   L"demo", L"-ssh"},
+            Parse({L"-load", L"s", L"-pw", secret, L"-P", L"50022", L"-l",
+                   L"jm", L"-ssh"},
                   &parsed, &parse_error) &&
                 parsed.ignored_password_args &&
                 parsed.mode == LaunchMode::kPuttyCompat &&
-                parsed.port == 2222 && parsed.has_port && parsed.user == L"demo" &&
+                parsed.port == 50022 && parsed.has_port && parsed.user == L"jm" &&
                 parsed.has_user && parsed.putty_ssh &&
                 parsed.putty_session == L"s" &&
                 parse_error.message.empty(),

@@ -31,7 +31,7 @@ int DpiMetrics::ScaleDipX(int dip) const noexcept {
         return 0;
     }
     const int scaled = MulDiv(dip, dpi_x, 96);
-    // MulDiv returns -1 on overflow; fall back to the unscaled DIP so
+    // AUD-69: MulDiv returns -1 on overflow; fall back to the unscaled DIP so
     // layout never sees a negative pixel size.
     return scaled < 0 ? dip : scaled;
 }

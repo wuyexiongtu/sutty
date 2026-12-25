@@ -256,7 +256,7 @@ int main() {
                 const COLORREF pixel = GetPixel(dc, center_x, center_y);
                 gdi_pixel_ok = pixel == fill;
 
-                // the GDI fallback must render the same shape contract
+                // F-12: the GDI fallback must render the same shape contract
                 // as D2D, not silently fall back to a full block.
                 gdi_window.set_cursor_style_for_testing(false, 2);
                 InvalidateAndPaint(gdi_hwnd);

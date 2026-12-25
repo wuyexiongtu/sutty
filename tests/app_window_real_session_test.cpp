@@ -1,5 +1,5 @@
-// optional real Ubuntu SSH acceptance through AppWindow. The
-// deterministic test owns the UI-side contract; this test proves the same
+// P1-06b b-4: optional real Ubuntu SSH acceptance through AppWindow. The
+// deterministic b-3 test owns the UI-side contract; this test proves the same
 // seam with a real SessionWorker: first frame, WM_CHAR input, WM_SIZE resize,
 // and asynchronous WM_CLOSE. Missing SUTTY_TEST_SSH_* is an explicit skip
 // (exit code 77, surfaced as Skipped via CTest SKIP_RETURN_CODE).
@@ -45,7 +45,7 @@ enum class ConfigResult {
     kInvalid,
 };
 
-// the real-session test owns the clipboard seam so it can verify
+// P1-07c-3: the real-session test owns the clipboard seam so it can verify
 // paste without touching the host clipboard by default. The Win7 run also has
 // an opt-in real CF_UNICODETEXT path.
 class MarkerClipboard final : public sutty::Clipboard {
@@ -126,7 +126,7 @@ std::string Narrow(const std::wstring& text) {
     return result;
 }
 
-// preserve the real clipboard across every test return path.
+// P3-3/SUT-35: preserve the real clipboard across every test return path.
 // The guard deliberately stays test-only; host/CI fake paths never capture or
 // write the system clipboard.
 constexpr std::size_t kClipboardRestoreMaxChars = 4u * 1024u * 1024u;
@@ -945,7 +945,7 @@ void StopWindow(HWND hwnd) {
     }
 }
 
-// VIX cannot inject interactive-desktop clicks and the hidden
+// P3-03c-3: VIX cannot inject interactive-desktop clicks and the hidden
 // harness window would leave a real MessageBoxW unanswered, so a process
 // watchdog thread clicks the real "#32770" "sutty" dialog. The production
 // prompt stays on the code path instead of the suppressed test seam.
@@ -1052,7 +1052,7 @@ bool SendAndWaitForMarker(AppWindow& window, const char* command,
         timeout_ms);
 }
 
-// real MessageBoxW Yes/No click matrix for the paste prompt. Runs
+// P3-03c-3: real MessageBoxW Yes/No click matrix for the paste prompt. Runs
 // the production confirmation path (no test seam) with a real clipboard and a
 // real SSH session; the watchdog clicks the actual dialog buttons.
 int RunPasteDialogMatrix(sutty::ssh::SshSessionConfig config) {
@@ -1196,7 +1196,7 @@ int RunPasteDialogMatrix(sutty::ssh::SshSessionConfig config) {
     }
 
     // Case C: bash 5.1 keeps bracketed paste on, where a lone control
-    // character is literal payload and must not prompt. Turn readline
+    // character is literal payload and must not prompt (D4). Turn readline
     // bracketed paste off first so the ESC line hits the non-bracketed rule:
     // the real dialog must appear and No cancels with zero bytes.
     bool c_no = false;
@@ -1477,7 +1477,7 @@ int main() {
     std::string config_reason;
     const ConfigResult config_result = LoadConfig(&config, &config_reason);
     if (config_result == ConfigResult::kSkip) {
-        // exit 77 matches SKIP_RETURN_CODE so CTest reports Skipped
+        // AUD-19: exit 77 matches SKIP_RETURN_CODE so CTest reports Skipped
         // instead of a fake PASS; never print exit=0 on the skip path.
         std::printf(
             "app_window_real_session skip=1 real=0 reason=missing_ssh_env\n");
@@ -1489,20 +1489,20 @@ int main() {
         return 1;
     }
 
-    // Hold the real AppWindow + SSH session so an external driver can drive
+    // P3-07e-1: hold the real AppWindow + SSH session so soak.ps1 can drive
     // the same production terminal window without the connection dialog.
     if (EnvironmentFlag(L"SUTTY_TEST_SOAK_HOLD")) {
         return RunSoakHold(std::move(config));
     }
 
-    // real MessageBoxW Yes/No click matrix for the paste prompt.
+    // P3-03c-3: real MessageBoxW Yes/No click matrix for the paste prompt.
     // The watchdog clicks the actual dialog so the hidden harness window can
     // exercise the production confirmation path on the host and Win7.
     if (EnvironmentFlag(L"SUTTY_TEST_PASTE_DIALOG")) {
         return RunPasteDialogMatrix(std::move(config));
     }
 
-    // fake is the default so host/CI never disturbs the user's
+    // P1-07c-3: fake is the default so host/CI never disturbs the user's
     // clipboard. Win7 acceptance opts into the real CF_UNICODETEXT adapter.
     const bool use_real_clipboard =
         EnvironmentFlag(L"SUTTY_TEST_REAL_CLIPBOARD");
@@ -1512,7 +1512,7 @@ int main() {
         EnvironmentFlag(L"SUTTY_TEST_REAL_HTOP");
     const bool run_real_tui =
         EnvironmentFlag(L"SUTTY_TEST_REAL_TUI");
-    // a pasted trailing newline executes the command immediately,
+    // P3-03c-2: a pasted trailing newline executes the command immediately,
     // and the paste-safety rule treats it as multi-line (it must be
     // confirmed). The acceptance harness therefore pastes the command text
     // without a trailing Enter and submits it explicitly, matching what a
@@ -1552,7 +1552,7 @@ int main() {
             return 1;
         }
 
-        // prove the real adapter rejects an oversized
+        // P2-1/SUT-33: prove the real adapter rejects an oversized
         // CF_UNICODETEXT read and restores the marker for AppWindow.
         const std::wstring oversized(64u * 1024u + 1u, L'a');
         std::wstring oversized_read;
@@ -1687,7 +1687,7 @@ int main() {
     const bool clipboard_read =
         fake_clipboard == nullptr || fake_clipboard->read_calls() == 1;
 
-    // real selection evidence. Visual spans only; clear immediately
+    // P3-05a-3: real selection evidence. Visual spans only; clear immediately
     // after the hold so the search/TUI stages keep their own state.
     window.set_selection_spans_for_testing({SelectionSpan{5, 0, 30}});
     InvalidateRect(window.hwnd(), nullptr, FALSE);
@@ -1697,7 +1697,7 @@ int main() {
     window.set_selection_spans_for_testing({});
     UpdateWindow(window.hwnd());
 
-    // optional real-SSH search smoke after the baseline UI checks.
+    // P3-01e-1: optional real-SSH search smoke after the baseline UI checks.
     // The 5,000-line payload forces history retention/reveal; the query targets
     // a line that is not visible at the live bottom.
     bool search_ok = true;
@@ -1743,7 +1743,7 @@ int main() {
         }
     }
 
-    // ANSI/256/RGB backgrounds, SGR7, DECSCNM, DECSCUSR, vim and
+    // P3-04c-2: ANSI/256/RGB backgrounds, SGR7, DECSCNM, DECSCUSR, vim and
     // htop on a real SSH session, with visible-window screenshots.
     bool tui_ok = true;
     const char* tui_evidence = "skip";
@@ -1756,7 +1756,7 @@ int main() {
         }
     }
 
-    // htop owns F3. Enter alternate screen, press F3, then type a
+    // P3-01e-1: htop owns F3. Enter alternate screen, press F3, then type a
     // query; htop must render the search text and product search must stay shut.
     bool htop_ok = true;
     const char* htop_evidence = "skip";

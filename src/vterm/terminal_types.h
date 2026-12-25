@@ -23,7 +23,7 @@ struct Color {
     std::uint8_t blue = 0;
 };
 
-// Attributes are kept wider than the current render::TextCell so can
+// Attributes are kept wider than the current render::TextCell so P3-04 can
 // consume double-width/double-height and underline styles without changing
 // the ScreenModel snapshot contract.
 struct CellStyle {
@@ -44,7 +44,7 @@ struct CellStyle {
 };
 
 // Transient cell used while converting a libvterm row. It is not the storage
-// format for scrollback; stores history as UTF-8 text + style runs.
+// format for scrollback; P1-06a stores history as UTF-8 text + style runs.
 struct Cell {
     std::wstring cluster;
     std::uint8_t width_cells = 1;
@@ -140,7 +140,7 @@ struct SnapshotRow {
     bool continuation = false;
 };
 
-// Value snapshot published to the UI. copies only the visible rows;
+// Value snapshot published to the UI. P1-06a copies only the visible rows;
 // the full scrollback is never materialised here.
 struct ScreenSnapshot {
     unsigned rows = 0;
@@ -148,6 +148,9 @@ struct ScreenSnapshot {
     bool alt_screen = false;
     bool reverse = false;
     std::uint8_t mouse_mode = 0;
+    // DEC private mode 1007 ("alternate scroll"): while on the alternate
+    // screen, mouse wheel notches are translated into Up/Down keys.
+    bool alternate_scroll = false;
     // True while the remote application has DEC private mode 2004 enabled.
     // The UI must wrap clipboard paste with the 200~/201~ boundary when set.
     bool bracketed_paste = false;
@@ -156,7 +159,7 @@ struct ScreenSnapshot {
     std::vector<SnapshotRow> lines;
 };
 
-// selection/copy address. line_id is the absolute primary-screen line
+// P1-07b: selection/copy address. line_id is the absolute primary-screen line
 // id from SnapshotRow; 0 means the row is not selectable (for example alt
 // screen). column is a 0-based cell column.
 struct TextPoint {
@@ -175,7 +178,7 @@ struct TextRange {
     bool rectangular = false;
 };
 
-// one literal search hit in a primary-screen line. end_column is
+// P3-01b: one literal search hit in a primary-screen line. end_column is
 // exclusive and covers the full cell width of the last matched cluster.
 struct TextMatch {
     std::uint64_t line_id = 0;
@@ -183,7 +186,7 @@ struct TextMatch {
     unsigned end_column = 0;
 };
 
-// capped search output. total_matches counts all hits even when the
+// P3-01b: capped search output. total_matches counts all hits even when the
 // caller's max_matches limit stored only a prefix; matches are ordered by
 // line_id and then start_column.
 struct TextSearchResult {
@@ -194,7 +197,7 @@ struct TextSearchResult {
 
 inline constexpr std::size_t kMaxSearchQueryUnits = 256;
 
-// Row-level dirty set. may repaint a whole frame; can consume
+// Row-level dirty set. P1-06a may repaint a whole frame; P1-06b can consume
 // this without changing the snapshot contract.
 struct ScreenDamage {
     bool full = false;
@@ -258,12 +261,20 @@ struct TerminalError {
 
 const wchar_t* TerminalErrorCodeName(TerminalErrorCode code) noexcept;
 
-// copy a half-open range from the retained visible snapshot without
+// P1-09a-3: copy a half-open range from the retained visible snapshot without
 // consulting the live model. Every line_id in [start, end] must match a row in
 // the snapshot; ranges that reach into scrollback fail instead of being
 // partially copied. Rules match ScreenModel::CopyText: skip width_cells==0
 // tails, trim trailing blank cells per line, join lines with '\n', emit UTF-8.
 bool CopyVisibleText(const ScreenSnapshot& snapshot, const TextRange& range,
                      std::string* utf8, TerminalError* error = nullptr);
+
+// RC-06-4: explicit tmux-compatible alternate-screen copy path. It shares the
+// visible-text extraction rules above but accepts an alternate-screen snapshot;
+// generic CopyVisibleText keeps rejecting alt screens.
+bool CopyVisibleTextOnAlternateScreen(const ScreenSnapshot& snapshot,
+                                      const TextRange& range,
+                                      std::string* utf8,
+                                      TerminalError* error = nullptr);
 
 }  // namespace sutty::terminal

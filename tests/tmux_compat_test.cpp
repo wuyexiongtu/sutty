@@ -1,4 +1,4 @@
-// Pure contract for the frozen tmux compatibility gate.
+// RC-05-2: pure contract for the frozen tmux compatibility gate.
 #include "tmux_compat.h"
 
 #include <cstdio>

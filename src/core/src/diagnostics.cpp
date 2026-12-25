@@ -285,7 +285,7 @@ HANDLE g_console = nullptr;
 Sink g_sink = nullptr;
 void* g_sink_context = nullptr;
 
-// formatted lines are queued under g_lock and written by a single
+// AUD-72: formatted lines are queued under g_lock and written by a single
 // drainer outside the lock, so a blocking WriteFile or sink cannot stall other
 // Emit callers. At most kMaxDiagnosticLines lines are ever emitted, so the
 // fixed ring buffer cannot overflow and no allocation is needed.
@@ -331,7 +331,7 @@ void OpenConsole() noexcept
         return;
     }
 
-    // AttachConsole does not populate GetStdHandle for a GUI process,
+    // AUD-38: AttachConsole does not populate GetStdHandle for a GUI process,
     // so open CONOUT$ directly. Only a console we attached is freed on exit.
     g_console_attached = AttachConsole(ATTACH_PARENT_PROCESS) != FALSE;
     const HANDLE console = CreateFileA(
@@ -481,7 +481,7 @@ std::size_t FormatDiagnostic(const Record& record, char* output,
                                 level, EventName(record.event), record.code);
         break;
     case Event::kSessionInputDropped:
-        // the first dropped (stale) input per session must stay
+        // AUD-84: the first dropped (stale) input per session must stay
         // visible in the log; include the terminal code that rejected it.
         written = std::snprintf(output, capacity,
                                 "sutty: level=%s %s code=%s",

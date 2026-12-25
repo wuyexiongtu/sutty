@@ -1,4 +1,4 @@
-// a missing monospace metric font must fail before any window or grid
+// SUT-31: a missing monospace metric font must fail before any window or grid
 // is created, and the startup error must tell the user what to install.
 #include "app_window.h"
 

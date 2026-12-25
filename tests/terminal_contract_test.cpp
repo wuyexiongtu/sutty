@@ -363,13 +363,13 @@ bool TestOsc7Directory()
     // receive it split across reads, so feed the prefix and the payload apart.
     ok &= CheckBool(
         "osc7.feed-prefix",
-        model.Feed("\x1b]7;file://example-host/home/demo", &error), true);
+        model.Feed("\x1b]7;file://build-host/home/jm", &error), true);
     ok &= CheckString("osc7.prefix-not-committed",
                      model.current_directory_utf8(), "");
     ok &= CheckBool("osc7.feed-tail",
                     model.Feed("%20work\x1b\\", &error), true);
     ok &= CheckString("osc7.decoded", model.current_directory_utf8(),
-                      "/home/demo work");
+                      "/home/jm work");
 
     // BEL is the other legal OSC terminator.
     ok &= CheckBool(
@@ -397,7 +397,7 @@ bool TestCsiArgumentFloodIsBounded()
     ScreenSnapshot snapshot;
     TerminalError error;
 
-    // 40 empty parameters used to run libvterm's csi.argi past
+    // SEC-01: 40 empty parameters used to run libvterm's csi.argi past
     // CSI_ARGS_MAX, overwrite parser.callbacks and crash on this very
     // dispatch. The feed must stay harmless and the parser must keep working.
     std::string flood("\x1b[");
@@ -591,6 +591,82 @@ bool TestBracketedPasteMode()
     ok &= CheckBool("bracket.reset.snapshot", model.Snapshot(&snapshot, &error),
                     true);
     ok &= CheckBool("bracket.reset.off", snapshot.bracketed_paste, false);
+
+    return ok;
+}
+
+bool TestAlternateScrollMode()
+{
+    bool ok = true;
+    ScreenModel model(4, 20);
+    ScreenSnapshot snapshot;
+    TerminalError error;
+
+    ok &= CheckBool("altscroll.initial.snapshot",
+                    model.Snapshot(&snapshot, &error), true);
+    ok &= CheckBool("altscroll.initial.off", snapshot.alternate_scroll, false);
+    ok &= CheckBool("altscroll.initial.live", model.alternate_scroll(), false);
+
+    ok &= CheckBool("altscroll.enable.feed",
+                    model.Feed("\x1b[?1007h", &error), true);
+    ok &= CheckBool("altscroll.enable.live", model.alternate_scroll(), true);
+    ok &= CheckBool("altscroll.enable.snapshot",
+                    model.Snapshot(&snapshot, &error), true);
+    ok &= CheckBool("altscroll.enable.on", snapshot.alternate_scroll, true);
+
+    ok &= CheckBool("altscroll.disable.feed",
+                    model.Feed("\x1b[?1007l", &error), true);
+    ok &= CheckBool("altscroll.disable.live", model.alternate_scroll(), false);
+
+    // Entering the alternate screen then enabling 1007 works; leaving the
+    // alternate screen resets the mode.
+    ok &= CheckBool("altscroll.alt.feed",
+                    model.Feed("\x1b[?1049h\x1b[?1007h", &error), true);
+    ok &= CheckBool("altscroll.alt.snapshot",
+                    model.Snapshot(&snapshot, &error), true);
+    ok &= CheckBool("altscroll.alt.flag", snapshot.alt_screen, true);
+    ok &= CheckBool("altscroll.alt.on", snapshot.alternate_scroll, true);
+    ok &= CheckBool("altscroll.alt.exit",
+                    model.Feed("\x1b[?1049l", &error), true);
+    ok &= CheckBool("altscroll.alt.exit.live", model.alternate_scroll(), false);
+    ok &= CheckBool("altscroll.alt.exit.snapshot",
+                    model.Snapshot(&snapshot, &error), true);
+    ok &= CheckBool("altscroll.alt.exit.flag", snapshot.alt_screen, false);
+    ok &= CheckBool("altscroll.alt.exit.off", snapshot.alternate_scroll, false);
+
+    // 1047 l also leaves the alternate screen and resets the mode.
+    ok &= CheckBool("altscroll.1047.feed",
+                    model.Feed("\x1b[?1047h\x1b[?1007h\x1b[?1047l", &error),
+                    true);
+    ok &= CheckBool("altscroll.1047.off", model.alternate_scroll(), false);
+
+    // Split CSI across chunks, multiple parameters, and OSC false-positive.
+    ok &= CheckBool("altscroll.split1", model.Feed("\x1b[?10", &error), true);
+    ok &= CheckBool("altscroll.split2", model.Feed("07h", &error), true);
+    ok &= CheckBool("altscroll.split.on", model.alternate_scroll(), true);
+    ok &= CheckBool("altscroll.multi.feed",
+                    model.Feed("\x1b[?1007l\x1b[?2004;1007h", &error), true);
+    ok &= CheckBool("altscroll.multi.on", model.alternate_scroll(), true);
+    ok &= CheckBool("altscroll.invalid.feed",
+                    model.Feed("\x1b[?1007l\x1b[?10070h", &error), true);
+    ok &= CheckBool("altscroll.invalid.off", model.alternate_scroll(), false);
+    ok &= CheckBool(
+        "altscroll.osc.feed",
+        model.Feed("\x1b[?1007h\x1b]0;\x1b[?1007l\x07", &error), true);
+    ok &= CheckBool("altscroll.osc.kept", model.alternate_scroll(), true);
+
+    // RIS and Reset clear the mode.
+    ok &= CheckBool("altscroll.ris.feed", model.Feed("\x1b" "c", &error), true);
+    ok &= CheckBool("altscroll.ris.off", model.alternate_scroll(), false);
+    ok &= CheckBool("altscroll.reset.feed", model.Feed("\x1b[?1007h", &error),
+                    true);
+    ok &= CheckBool("altscroll.reset.live", model.alternate_scroll(), true);
+    ok &= CheckBool("altscroll.reset", model.Reset(&error), true);
+    ok &= CheckBool("altscroll.reset.off", model.alternate_scroll(), false);
+    ok &= CheckBool("altscroll.reset.snapshot",
+                    model.Snapshot(&snapshot, &error), true);
+    ok &= CheckBool("altscroll.reset.snapshot.off",
+                    snapshot.alternate_scroll, false);
 
     return ok;
 }
@@ -891,7 +967,7 @@ bool TestCursorStyleProperties()
     ok &= CheckInt("cursor.style.default_shape",
                    static_cast<int>(snapshot.cursor.shape), 1);
 
-    // DECSCUSR must reach the snapshot instead of being dropped between
+    // F-12: DECSCUSR must reach the snapshot instead of being dropped between
     // libvterm and the UI cursor contract. 4 q is the steady underline form.
     ok &= FeedText(model, "\x1b[4 q", "cursor.style.underline");
     ok &= TakeSnapshot(model, &snapshot, "cursor.style.underline");
@@ -1687,6 +1763,23 @@ bool TestCopyVisibleText()
                                    TerminalErrorCode::kInvalidArgument,
                                    "visible-copy.empty-line");
 
+    {
+        ScreenSnapshot alt_snapshot = snapshot;
+        alt_snapshot.alt_screen = true;
+        ok &= ExpectVisibleCopyFailure(
+            alt_snapshot, MakeRange(1, 0, 1, 5),
+            TerminalErrorCode::kInvalidArgument,
+            "visible-copy.alt-rejected");
+        std::string alt_text;
+        TerminalError alt_error;
+        const bool alt_copied =
+            sutty::terminal::CopyVisibleTextOnAlternateScreen(
+                alt_snapshot, MakeRange(3, 0, 4, 20), &alt_text,
+                &alt_error);
+        ok &= CheckBool("visible-copy.alt-explicit.ok", alt_copied, true);
+        ok &= CheckString("visible-copy.alt-explicit.text", alt_text, "  lead");
+    }
+
     ScreenModel history(6, 30);
     ok &= FeedText(history,
                    "L01\r\nL02\r\nL03\r\nL04\r\nL05\r\nL06\r\nL07\r\n"
@@ -1901,7 +1994,7 @@ bool TestFindText()
         ok = false;
     }
 
-    // a page offset must continue past the first 1,000 hits without
+    // R-08: a page offset must continue past the first 1,000 hits without
     // changing total_matches or claiming a truncation that has no remainder.
     ok &= CheckBool("find.history.offset",
                     history.FindText(L"sshd", 2, 2, &result, &error), true);
@@ -2278,6 +2371,7 @@ int main(int argc, char** argv)
     ok &= TestTerminalResponses();
     ok &= TestSoftWrapContinuation();
     ok &= TestBracketedPasteMode();
+    ok &= TestAlternateScrollMode();
     ok &= TestKeyEncoding();
     ok &= TestMouseEncoding();
     ok &= TestUtf8Width();

@@ -6,7 +6,7 @@
 
 namespace sutty {
 
-// pure client-area placement for the IMM32 composition and candidate
+// P1-08c: pure client-area placement for the IMM32 composition and candidate
 // windows. It deliberately has no HWND, IMM32 or render dependency; the caller
 // supplies the physical-pixel grid and client dimensions.
 struct ImeWindowPoint {
@@ -37,7 +37,7 @@ struct ImeWindowPlacement {
 // cell above the caret. All points are clamped to the client rectangle.
 //
 // The real candidate window height belongs to the IME. One cell is the
-// deterministic "above" offset here; corrects it against the real
+// deterministic "above" offset here; P1-08c-5 corrects it against the real
 // Microsoft Pinyin candidate window if needed.
 bool ComputeImeWindowPlacement(
     const CompositionLayout& layout,

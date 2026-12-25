@@ -1,8 +1,8 @@
-// real Ubuntu SSH acceptance for cd directory prediction.
+// RC-02-4 real Ubuntu SSH acceptance for cd directory prediction.
 // Required environment: SUTTY_TEST_SSH_HOST, SUTTY_TEST_SSH_PORT,
 // SUTTY_TEST_SSH_USER, SUTTY_TEST_SSH_KEY. Optional:
 // SUTTY_TEST_EXPECT_SHELL=bash|zsh|fish (default bash). Fixture root defaults
-// to /home/demo/sutty-fixture and home marker to /home/demo/sutty-home-marker
+// to /home/jm/sutty-rc02-fixture and home marker to /home/jm/sutty-rc02-home
 // (override with SUTTY_TEST_CD_FIXTURE_ROOT / SUTTY_TEST_CD_HOME_MARKER).
 // Returns 77 when skipped.
 
@@ -35,8 +35,8 @@ std::wstring g_host;
 std::wstring g_user;
 std::wstring g_key;
 std::wstring g_shell = L"bash";
-std::wstring g_fixture_root = L"/home/demo/sutty-fixture";
-std::wstring g_home_marker = L"/home/demo/sutty-home-marker";
+std::wstring g_fixture_root = L"/home/jm/sutty-rc02-fixture";
+std::wstring g_home_marker = L"/home/jm/sutty-rc02-home";
 std::uint16_t g_port = 22;
 unsigned g_host_key_prompts = 0;
 
@@ -335,7 +335,9 @@ bool TabAndExpect(AppWindow& window, std::uint32_t pane_id,
         SendText(window.hwnd(), typed.c_str());
         PumpOnce();
     }
-    SendKey(window.hwnd(), VK_TAB);
+    // RC-06-2: Right accepts the selected candidate; Tab is forwarded to the
+    // remote shell for native completion.
+    SendKey(window.hwnd(), VK_RIGHT);
     const bool ok = WaitFor(
         window.hwnd(),
         [&]() {
@@ -409,7 +411,7 @@ bool RunBulkCapCase(AppWindow& window, std::uint32_t pane_id) {
         return false;
     }
     if (window.history_popup_header_for_testing() !=
-        L"命令建议 (64 项)  ↑↓ 选择  Tab 填入  Esc 关闭") {
+        L"命令建议 (64 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭") {
         std::printf("FAIL bulk.header header=%ls\n",
                     window.history_popup_header_for_testing().c_str());
         return false;
@@ -514,13 +516,13 @@ bool RunHomeCase(AppWindow& window, std::uint32_t pane_id) {
     if (!ResetToRoot(window, pane_id)) {
         return false;
     }
-    SendText(window.hwnd(), L"cd ~/sutty-home-marker");
+    SendText(window.hwnd(), L"cd ~/sutty-rc02-home");
     PumpOnce();
-    if (!WaitDirectorySuggestion(window, pane_id, L"cd ~/sutty-home-marker",
+    if (!WaitDirectorySuggestion(window, pane_id, L"cd ~/sutty-rc02-home",
                                  "home.popup")) {
         return false;
     }
-    if (!TabAndExpect(window, pane_id, L"", L"cd ~/sutty-home-marker/",
+    if (!TabAndExpect(window, pane_id, L"", L"cd ~/sutty-rc02-home/",
                       "home.tab")) {
         return false;
     }
@@ -619,7 +621,7 @@ bool RunAcceptance() {
         }
         SendText(window.hwnd(), integration.c_str());
         SendChar(window.hwnd(), L'\r');
-        if (!WaitRunning(window, pane_id, L"/home/demo", "integration.cwd")) {
+        if (!WaitRunning(window, pane_id, L"/home/jm", "integration.cwd")) {
             break;
         }
 
@@ -665,7 +667,7 @@ bool RunAcceptance() {
         }
 
         std::printf(
-            "cd_real_acceptance shell=%ls cases=9 popup=1 tab=1 enter=1 "
+            "cd_real_acceptance shell=%ls cases=9 popup=1 right=1 enter=1 "
             "quote=1 utf8=1 bulk=1 host_key=%u exit=0\n",
             g_shell.c_str(), g_host_key_prompts);
         ok = true;

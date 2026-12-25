@@ -248,7 +248,7 @@ bool CheckSyntheticStyleRuns(sutty::render::TextChain& chain) {
 }
 
 bool CheckBackgroundMerge(sutty::render::TextChain& chain) {
-    // same-colour adjacent backgrounds merge; a default
+    // P3-04b-1: same-colour adjacent backgrounds merge; a default
     // background breaks the run; a wide lead covers its tail.
     constexpr D2D1_COLOR_F kBlue{0.0f, 0.0f, 1.0f, 1.0f};
 
@@ -372,7 +372,7 @@ bool CheckInvalidContract(sutty::render::TextChain& chain) {
 }
 
 bool CheckMalformedWidthAndContinue(sutty::render::TextChain& chain) {
-    // a cell wider than two columns must not fail the whole frame; it
+    // AUD-70: a cell wider than two columns must not fail the whole frame; it
     // becomes a one-column tofu placeholder and later cells still build.
     sutty::render::TextSnapshot snapshot;
     snapshot.rows.push_back(Row({Cell(L"A"), Cell(L"B", 3), Cell(L"C")}));

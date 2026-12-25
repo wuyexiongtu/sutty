@@ -226,7 +226,7 @@ bool TextRunBuilder::Build(
     out->tofu_boxes.clear();
     out->missing_glyphs = 0;
 
-    // merge same-colour adjacent cell backgrounds into one
+    // P3-04b-1: merge same-colour adjacent cell backgrounds into one
     // rectangle per run. Runs never span rows; a default background
     // (background_set=false) breaks the run. Wide tails are skipped because
     // the lead cell already covers their width.
@@ -251,7 +251,7 @@ bool TextRunBuilder::Build(
                 open_run = out->backgrounds.size();
                 continue;
             }
-            // a malformed width larger than the widest legal cell is
+            // AUD-70: a malformed width larger than the widest legal cell is
             // clamped to one column so a bad span never overruns neighbours.
             const unsigned span =
                 cell.width_cells > 2 ? 1u : std::max(1u, cell.width_cells);
@@ -291,7 +291,7 @@ bool TextRunBuilder::Build(
                 continue;
             }
             if (cell.width_cells > 2) {
-                // render a bounded tofu placeholder and keep building
+                // AUD-70: render a bounded tofu placeholder and keep building
                 // the remaining cells instead of failing the whole frame.
                 ++out->missing_glyphs;
                 TextCell placeholder = cell;
@@ -376,7 +376,7 @@ bool TextRunBuilder::Build(
                 continue;
             }
 
-            // multi-code-unit clusters stay one cell and one face.
+            // P1-04b-4: multi-code-unit clusters stay one cell and one face.
             ShapedCluster shaped;
             if (!chain.ShapeCluster(
                     cell.cluster,

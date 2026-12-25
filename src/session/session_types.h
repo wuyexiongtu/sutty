@@ -11,7 +11,7 @@
 
 namespace sutty::session {
 
-// publication contract. The mailbox keeps at most two unconsumed
+// P1-06b publication contract. The mailbox keeps at most two unconsumed
 // frames; the worker pauses channel reads instead of overwriting a frame the
 // UI has not taken yet.
 inline constexpr std::size_t kMaxPendingFrames = 2;
@@ -24,7 +24,7 @@ inline constexpr std::size_t kInputQueueMaxBytes = 64u * 1024u;
 // (for example moving the remote line-editor cursor across a wrapped line).
 inline constexpr std::size_t kInputKeyRepeatMax = 4096;
 
-// absolute live-session cap, not a tab-strip cap. Every tab that
+// P2-06a-1: absolute live-session cap, not a tab-strip cap. Every tab that
 // still owns a worker holds one slot, including starting, running, read-only,
 // failed and closing tabs, until the tab is removed. Blank tabs do not count.
 // The cap is 32 = 8 tabs x 4 panes per tab; tab creation itself remains capped
@@ -39,7 +39,7 @@ inline constexpr std::uint32_t kPublishIntervalMs = 17;
 // is serviced on the worker thread; timeout returns kBusy without text.
 inline constexpr std::uint32_t kCopyTextTimeoutMs = 100;
 
-// the worker caps stored search matches at 1,000. total_matches and
+// P3-01c: the worker caps stored search matches at 1,000. total_matches and
 // truncated in TextSearchResult still describe the full result set.
 inline constexpr std::size_t kSearchMaxMatches = 1000;
 
@@ -52,14 +52,14 @@ inline constexpr std::size_t kRemoteHistoryMaxBytes = 256u * 1024u;
 inline constexpr std::size_t kRemoteHistoryMaxFetchLines = 2000u;
 inline constexpr std::size_t kRemoteHistoryMaxEntries = 2000u;
 
-// remote directory prediction limits. Directory queries are debounced,
+// RC-02 remote directory prediction limits. Directory queries are debounced,
 // time-bounded, cached for a short TTL and bounded in both output bytes and
 // directory entries. Cache identity is (pane/session worker, generation,
 // normalized directory key); at most kCdPredictionMaxCacheEntries keys are
 // retained with least-recently-used eviction.
 inline constexpr std::uint32_t kCdPredictionDebounceMs = 250;
 inline constexpr std::uint32_t kCdPredictionTimeoutMs = 500;
-// remote history exec used to fall back to the 3000 ms default while
+// AUD-82: remote history exec used to fall back to the 3000 ms default while
 // blocking the worker loop ahead of input/read; bound it explicitly.
 inline constexpr std::uint32_t kRemoteHistoryQueryTimeoutMs = 1000;
 inline constexpr std::uint32_t kCdPredictionCacheTtlMs = 3000;
@@ -67,7 +67,7 @@ inline constexpr std::size_t kCdPredictionMaxOutputBytes = 64u * 1024u;
 inline constexpr std::size_t kCdPredictionMaxEntries = 200u;
 inline constexpr std::size_t kCdPredictionMaxCacheEntries = 16u;
 
-// tmux compatibility probe. The read-only query runs through the
+// RC-05 tmux compatibility probe. The read-only query runs through the
 // independent exec channel at most once per pending request and accepts only
 // one attached tmux client with a five-field single-line response. The
 // interval, freshness and submit-delay values are consumed by the app layer;
@@ -95,11 +95,11 @@ enum class SessionState : std::uint8_t {
     kIdle = 0,
     kStarting,
     kRunning,
-    // an established session lost its transport and is waiting for
+    // P2-07a-2: an established session lost its transport and is waiting for
     // the next bounded reconnect attempt. This is not a terminal state and
     // does not set end_reason.
     kReconnecting,
-    // all automatic attempts were exhausted. The worker remains
+    // P2-07a-2: all automatic attempts were exhausted. The worker remains
     // alive, keeps the last frame/config in memory, and waits for manual
     // reconnect or stop. This is not a terminal state.
     kDisconnected,
@@ -108,7 +108,7 @@ enum class SessionState : std::uint8_t {
     kFailed,
 };
 
-// why a session reached a terminal state. The worker writes this
+// P1-09a-1: why a session reached a terminal state. The worker writes this
 // exactly once, together with kClosed/kFailed; non-terminal statuses keep
 // kNone. kUserStop wins over any concurrent failure observed at exit.
 enum class SessionEndReason : std::uint8_t {
@@ -131,7 +131,7 @@ enum class SessionErrorCode : std::uint8_t {
     kTerminalFailure,
     kAllocationFailure,
     kStopped,
-    // the window already owns kMaxLiveSessions workers. This is an
+    // P2-06a-1: the window already owns kMaxLiveSessions workers. This is an
     // application capacity decision, not a worker-busy state.
     kCapacity,
 };
@@ -142,23 +142,23 @@ struct SessionError {
     // terminal/channel bytes. UI/diagnostics must not print it; user-facing
     // text is built from the structured fields below.
     std::wstring detail;
-    // structured SSH failure metadata. Populated when a SessionError
+    // P1-09a-2: structured SSH failure metadata. Populated when a SessionError
     // wraps an ssh::SshError so BuildEndReasonText/BuildStartFailureText can
     // render a fixed stage phrase without reading detail.
     ssh::SshStage ssh_stage = ssh::SshStage::kNone;
     ssh::SshErrorSource ssh_source = ssh::SshErrorSource::kNone;
     ssh::SshFailureKind ssh_failure = ssh::SshFailureKind::kNone;
     int ssh_code = 0;
-    // identifies whether the structured SSH failure came from the
+    // P2-05a-0: identifies whether the structured SSH failure came from the
     // target or the jump hop. Default target keeps existing UI text unchanged.
     ssh::SshConnectionRole ssh_role = ssh::SshConnectionRole::kTarget;
-    // chain position mirror of SshError. 0 means not part of a
+    // RC-04-3: chain position mirror of SshError. 0 means not part of a
     // multi-node chain; UI text renders location from these fields only.
     std::uint8_t ssh_jump_index = 0;
     std::uint8_t ssh_jump_count = 0;
     std::uint8_t ssh_proxy_index = 0;
     std::uint8_t ssh_proxy_count = 0;
-    // structured terminal failure code. Kept separate from detail so
+    // P1-09b: structured terminal failure code. Kept separate from detail so
     // diagnostics can print a fixed ASCII name without touching user text.
     terminal::TerminalErrorCode terminal_code = terminal::TerminalErrorCode::kNone;
 
@@ -166,13 +166,13 @@ struct SessionError {
     void Clear() noexcept;
 };
 
-// worker search result. request_id is the value returned by
+// P3-01c: worker search result. request_id is the value returned by
 // PostSearch(); the UI must compare it with its current query before using the
 // matches. error is non-empty when the worker could not search (for example an
 // alternate-screen session or an allocation failure).
 struct SearchResult {
     std::uint64_t request_id = 0;
-    // global index of search.matches.front; the UI combines it with the
+    // R-08: global index of search.matches.front(); the UI combines it with the
     // local index to display and navigate beyond its 1,000-match page.
     std::size_t match_offset = 0;
     terminal::TextSearchResult search;
@@ -181,7 +181,7 @@ struct SearchResult {
 
 using SearchResultPtr = std::shared_ptr<const SearchResult>;
 
-// follow-up: asynchronous reveal outcome. PostRevealLine only queues;
+// P3-01c follow-up: asynchronous reveal outcome. PostRevealLine only queues;
 // the worker publishes this result after it resolves the line against the
 // current model. A failed result means the view must stay unchanged.
 struct RevealResult {
@@ -222,7 +222,7 @@ struct RemoteHistoryResult {
     SessionError error;
 };
 
-// remote directory query root. kCwd and kAbsolute carry an absolute
+// RC-02 remote directory query root. kCwd and kAbsolute carry an absolute
 // UTF-8 directory path; kHome carries a normalized path relative to the remote
 // $HOME (empty for the home directory itself).
 enum class CdDirectoryQueryRoot : std::uint8_t {
@@ -252,7 +252,7 @@ struct CdDirectoryResult {
     SessionError error;
 };
 
-// asynchronous result of PostTmuxStateRequest(). ok=true means the
+// RC-05 asynchronous result of PostTmuxStateRequest(). ok=true means the
 // fixed read-only probe observed exactly one attached tmux client and parses
 // its active pane state; client_count is then 1. ok=false is a fail-closed
 // probe failure (exec error, non-zero status, empty/multi-client, truncation
@@ -280,7 +280,7 @@ SessionEndReason StartFailureReason(SessionErrorCode code) noexcept;
 
 // Immutable value published from the worker to the UI. generation is assigned
 // by the worker and only increases on a successful publication. damage is
-// carried for later row-level rendering; may still repaint all rows.
+// carried for later row-level rendering; P1-06b b-3 may still repaint all rows.
 struct FrameSnapshot {
     std::uint64_t generation = 0;
     terminal::ScreenSnapshot screen;
@@ -293,7 +293,7 @@ struct FrameSnapshot {
 
 using FrameSnapshotPtr = std::shared_ptr<const FrameSnapshot>;
 
-// UI-side generation/dimension gate. Accept applies the rule: only a
+// UI-side generation/dimension gate. Accept() applies the D7 rule: only a
 // strictly newer generation whose snapshot matches the current grid may be
 // used. Reset() changes the expected grid but deliberately keeps the
 // generation watermark, so frames from the old grid cannot become current
@@ -325,7 +325,7 @@ struct SessionStatus {
     std::uint64_t generation = 0;
     // Set only when state is kClosed/kFailed; kNone otherwise.
     SessionEndReason end_reason = SessionEndReason::kNone;
-    // meaningful only in kReconnecting/kDisconnected.
+    // P2-07a-2: meaningful only in kReconnecting/kDisconnected.
     // attempt is the 1-based attempt currently in flight or the next attempt
     // being delayed; max_attempts is the frozen budget (5). next_delay_ms is
     // the scheduled wait before that attempt, 0 while an attempt is in flight
@@ -333,7 +333,7 @@ struct SessionStatus {
     std::uint8_t reconnect_attempt = 0;
     std::uint8_t reconnect_max_attempts = 0;
     std::uint32_t reconnect_next_delay_ms = 0;
-    // follow-up: stale input (the model rejects it as kInvalidArgument,
+    // AUD-14 follow-up: stale input (the model rejects it as kInvalidArgument,
     // e.g. a mouse cell outside a freshly shrunk grid) is dropped instead of
     // ending the session. This counter keeps the loss observable; it never
     // resets for the lifetime of the worker.
@@ -343,7 +343,7 @@ struct SessionStatus {
     std::string current_directory;
 };
 
-// user-facing text derived only from end_reason/state/error.code and
+// P1-09a-2: user-facing text derived only from end_reason/state/error.code and
 // the structured SSH metadata. These functions never read error.detail.
 // BuildEndReasonText returns an empty string for reasons that have no status
 // text (kUserStop/kNone) or for non-terminal states.

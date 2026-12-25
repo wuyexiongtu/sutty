@@ -42,7 +42,7 @@ function Convert-RvaToFileOffset {
     }
 
     foreach ($section in $Sections) {
- # map only RVA ranges that are both inside the section's
+        # AUD-91: map only RVA ranges that are both inside the section's
         # virtual size and backed by raw file data. Using Max(VirtualSize,
         # RawSize) as the span let an RVA in the zero-filled tail fall into
         # the next section's raw bytes and return a garbage name.
@@ -152,7 +152,7 @@ function Test-PeFile {
     }
 
     $imports = @()
- # a non-zero import directory RVA with a size smaller than one
+    # AUD-91: a non-zero import directory RVA with a size smaller than one
     # IMAGE_IMPORT_DESCRIPTOR must fail loudly instead of silently parsing an
     # empty import list (which would let a forbidden CRT import slip through).
     if ($importRva -ne 0 -and $importSize -lt 20) {

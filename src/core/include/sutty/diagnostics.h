@@ -5,7 +5,7 @@
 
 namespace sutty::diagnostics {
 
-// diagnostics are a bounded, Debug-only side channel. Records contain
+// P1-09b: diagnostics are a bounded, Debug-only side channel. Records contain
 // only fixed enum/ integer fields. There is deliberately no string payload, so
 // SshError.detail (which is never printed by UI either) cannot reach stderr.
 inline constexpr std::size_t kMaxDiagnosticLines = 512;
@@ -13,7 +13,7 @@ inline constexpr std::size_t kMaxDiagnosticLines = 512;
 inline constexpr std::size_t kMaxNormalDiagnosticLines = kMaxDiagnosticLines - 1;
 inline constexpr std::size_t kMaxDiagnosticLineLength = 160;
 
-// three explicit severity levels. There is no file sink and no
+// P2-09a: three explicit severity levels. There is no file sink and no
 // runtime-configurable threshold; Release builds compile the whole channel
 // out. kUnspecified means the formatter derives the level from the event.
 enum class Level : std::uint8_t {
@@ -30,20 +30,20 @@ enum class Event : std::uint8_t {
     kSessionStartFailed,
     kSessionTransportLost,
     kSessionTerminalFailed,
-    // fixed reconnect lifecycle events. Attempt/delay are recorded
+    // P2-07c-2: fixed reconnect lifecycle events. Attempt/delay are recorded
     // without host, credentials or terminal bytes.
     kSessionReconnectStart,
     kSessionReconnectAttempt,
     kSessionReconnectSuccess,
     kSessionReconnectExhausted,
     kSessionReconnectCancel,
-    // worker thread join failed; the worker object cannot safely
+    // AUD-02: worker thread join failed; the worker object cannot safely
     // continue destruction while the thread may still be running.
     kSessionWorkerJoinFailed,
-    // the UI mailbox drain timer could not be armed; WM_PAINT now
+    // AUD-48: the UI mailbox drain timer could not be armed; WM_PAINT now
     // drains the mailbox instead.
     kUiSessionDrainTimerFailed,
-    // follow-up: an input event was dropped because the terminal model
+    // AUD-14 follow-up: an input event was dropped because the terminal model
     // rejected it as stale. Emitted once per session on the first drop; the
     // running total lives in SessionStatus::dropped_input_events.
     kSessionInputDropped,
@@ -69,7 +69,7 @@ enum class ErrorCode : std::uint8_t {
     kTerminalFailure,
     kAllocationFailure,
     kStopped,
-    // session capacity limit; distinct from worker busy.
+    // P2-06a-1: session capacity limit; distinct from worker busy.
     kCapacity,
 };
 
@@ -104,7 +104,7 @@ enum class SshSource : std::uint8_t {
     kInternal,
 };
 
-// which SSH hop produced a diagnostic. Target is omitted from the
+// P2-05a-0: which SSH hop produced a diagnostic. Target is omitted from the
 // formatted line.
 enum class SshRole : std::uint8_t {
     kTarget = 0,
@@ -120,7 +120,7 @@ enum class TerminalCode : std::uint8_t {
 };
 
 struct Record {
-    // set only when a producer needs to override the event-derived
+    // P2-09a: set only when a producer needs to override the event-derived
     // level. Normal call sites leave this kUnspecified.
     Level level = Level::kUnspecified;
     Event event = Event::kSessionEnd;
@@ -129,7 +129,7 @@ struct Record {
     SshStage stage = SshStage::kNone;
     SshSource source = SshSource::kNone;
     SshRole role = SshRole::kTarget;
-    // chain position mirror (0 = not applicable). Formatted with the
+    // RC-04-3 chain position mirror (0 = not applicable). Formatted with the
     // same hop/via/proxy tokens as FormatSshError.
     std::uint8_t jump_index = 0;
     std::uint8_t jump_count = 0;
@@ -137,7 +137,7 @@ struct Record {
     std::uint8_t proxy_count = 0;
     TerminalCode terminal_code = TerminalCode::kNone;
     int code = 0;
-    // reconnect events: 1-based attempt and the production delay
+    // P2-07c-2 reconnect events: 1-based attempt and the production delay
     // scheduled before that attempt. Both stay 0 for unrelated events.
     std::uint32_t attempt = 0;
     std::uint32_t delay_ms = 0;

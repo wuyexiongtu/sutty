@@ -1,8 +1,8 @@
-// 22/23/24: window-lifecycle level regression test.
-// a second Create on a live AppWindow is refused and keeps the window
-// the shell font is an owned, DPI-scaled clone of DEFAULT_GUI_FONT
-// the fixed-colour brushes are cached and reused across paints
-// a WM_NCCREATE with a null lparam is not dereferenced
+// SUT-18/22/23/24: window-lifecycle level regression test.
+// SUT-18  a second Create on a live AppWindow is refused and keeps the window
+// SUT-22  the shell font is an owned, DPI-scaled clone of DEFAULT_GUI_FONT
+// SUT-23  the fixed-colour brushes are cached and reused across paints
+// SUT-24  a WM_NCCREATE with a null lparam is not dereferenced
 
 #include "app_window.h"
 
@@ -35,6 +35,7 @@ int main() {
     const bool have_stock = GetLogFont(stock_font, &stock);
     const int stock_height = have_stock ? AbsHeight(stock.lfHeight) : 0;
 
+    // SUT-18 + SUT-24
     {
         sutty::AppWindow window(instance, sutty::win32::DpiMetrics::QuerySystem(), false);
         const bool first_create = window.Create(SW_HIDE);
@@ -62,6 +63,7 @@ int main() {
         }
     }
 
+    // SUT-22
     {
         const sutty::win32::DpiMetrics dpi{192, 192};
         sutty::AppWindow window(instance, dpi, false);
@@ -91,6 +93,7 @@ int main() {
         }
     }
 
+    // SUT-23
     {
         sutty::AppWindow window(instance, sutty::win32::DpiMetrics::QuerySystem(), false);
         const bool created = window.Create(SW_HIDE);

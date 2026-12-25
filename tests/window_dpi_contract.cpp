@@ -1,4 +1,4 @@
-// the 80x24 capture matrix must be a real AppWindow, and the D2D
+// P1-04d-3: the 80x24 capture matrix must be a real AppWindow, and the D2D
 // target must actually accept ClearType at both the host 96 DPI and 168 DPI
 // metrics. This is the testable half of the screenshot matrix; the PNG capture
 // probe is evidence-only.
@@ -135,7 +135,7 @@ bool RunDpiContract(int dpi) {
         expected_cell_width = 15u;
         expected_cell_height = 33u;
     }
-    // 120 DPI is a real user setting on Win7 (125% scaling) and the
+    // P4-01 b-1: 120 DPI is a real user setting on Win7 (125% scaling) and the
     // 96/168 rows alone do not prove the intermediate scale. Font rasterizer
     // hinting can move the metric by one pixel at non-integer scales, so the
     // 120 row pins the ratio with a single-pixel tolerance instead of an exact
@@ -194,7 +194,7 @@ bool RunDpiContract(int dpi) {
 }
 
 bool CheckDpiOverflowGuard() {
-    // MulDiv overflow must not produce a negative pixel size.
+    // AUD-69: MulDiv overflow must not produce a negative pixel size.
     const sutty::win32::DpiMetrics huge{480, 480};
     const int dip = 1000000000;
     bool ok = true;

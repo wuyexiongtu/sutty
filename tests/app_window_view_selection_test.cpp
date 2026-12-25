@@ -1,7 +1,7 @@
-// deterministic AppWindow scroll-view and selection contract.
+// P1-07a-2/b-3: deterministic AppWindow scroll-view and selection contract.
 // The worker is a fake so wheel/key handling, target retention, bottom-follow,
 // grid hit-testing and drag spans can be observed without SSH. Copy/paste
-// cases arrive in.
+// cases arrive in P1-07b-4/P1-07c.
 
 #include "app_window.h"
 #include "clipboard_win32.h"
@@ -939,7 +939,7 @@ void PumpMessages(HWND hwnd, unsigned timeout_ms = 0) {
 
 void SendWheel(HWND hwnd, int delta, bool control = false) {
     const WPARAM key_state = control ? MK_CONTROL : 0;
-    // WM_MOUSEWHEEL carries screen coordinates. Keep the established
+    // P2-01b-5b: WM_MOUSEWHEEL carries screen coordinates. Keep the established
     // terminal-scroll tests over the canvas so they do not accidentally target
     // the new tab-strip wheel path.
     RECT client{};
@@ -1540,6 +1540,14 @@ bool RunCommandCursorClickContract() {
         return true;
     };
 
+    // RC-06-1: these cursor-click cases use synthetic frames whose screen
+    // cursor does not correspond to any tracked shell command line. Mark that
+    // line unknown once (Insert is still an untrackable editing key) so the
+    // clicks exercise raw arrow-key counting; tracked click positioning is
+    // covered by TestClickCursorTracking in app_window_history_test.
+    SendKey(window, VK_INSERT);
+    fake->ClearKeyEvents();
+
     // Plain left click: Left moves to before the clicked character; Right
     // moves to before the character after the insertion point.
     auto single = make_frame(70, 9100);
@@ -1984,7 +1992,7 @@ bool RunTabStateIsolationContract() {
         window.ActivateSessionTabForTesting(101);
     const bool tab_a_still_read_only = window.session_read_only_for_testing();
 
-    // Close the window while A remains a background tab. stops every
+    // Close the window while A remains a background tab. P2-01b-3 stops every
     // tab's worker before the HWND is destroyed, not only the active one.
     const bool activate_b_for_close = window.ActivateSessionTabForTesting(202);
     SendMessageW(window.hwnd(), WM_CLOSE, 0, 0);
@@ -3170,7 +3178,7 @@ bool RunTabLifecycleContract() {
     }
     window.layout_for_testing();
     window.set_start_failure_modal_suppressed_for_testing(true);
-    // production `+` now opens the connection dialog and
+    // P2-02b-1 / P4-07 P4-2: production `+` now opens the connection dialog and
     // publishes a tab only after a worker starts. Keep the tab-lifecycle
     // contract on blank tabs through the explicit test hook instead.
     const unsigned columns = window.grid_columns();
@@ -3396,7 +3404,7 @@ bool RunWindowCloseSharedDeadlineContract() {
     const unsigned columns = window.grid_columns();
     const unsigned rows = window.grid_rows();
 
-    // eight workers that never complete their stop path force the
+    // AUD-06: eight workers that never complete their stop path force the
     // close fallback after the poll budget. With a per-worker 1000 ms wait the
     // UI thread is blocked for ~8 seconds; with one shared deadline it is
     // bounded to roughly one second plus the 50 x 20 ms poll window.
@@ -3697,7 +3705,7 @@ bool RunTabStripOverflowContract() {
         window.tab_rect_for_testing(5).right > 0 &&
         window.tab_rect_for_testing(active_id - 1).right > 0;
 
-    // More than one page of tabs must still be covered by "close others";
+    // More than one b-5a page of tabs must still be covered by "close others";
     // the old fixed eight-element id array stopped collecting at the page size.
     bool added = true;
     for (unsigned i = 0; i < 4; ++i) {
@@ -4099,13 +4107,13 @@ int main() {
         return 1;
     }
     window.layout_for_testing();
-    // paste confirmation must never block the automation run. The
-    // seam defaults to "yes"; the cases below flip it to "no" to
+    // P3-03b-2: paste confirmation must never block the automation run. The
+    // seam defaults to "yes"; the P3-03b-3 cases below flip it to "no" to
     // prove the cancel path sends zero bytes.
     window.set_paste_confirmation_suppressed_for_testing(true);
     window.set_paste_confirmation_answer_for_testing(true);
 
-    // command metadata is the only source for menu text and the
+    // P2-08a-2: command metadata is the only source for menu text and the
     // generated accelerator table. Font/exit shortcuts stay display-only so
     // the IME path and system Alt+F4 behavior remain unchanged.
     const std::wstring new_text =
@@ -4128,6 +4136,12 @@ int main() {
         MenuTextForCommand(window, sutty::CommandId::kSessionSplitDown);
     const std::wstring close_pane_text =
         MenuTextForCommand(window, sutty::CommandId::kSessionClosePane);
+    const std::wstring tmux_compat_text =
+        MenuTextForCommand(window, sutty::CommandId::kSessionTmuxCompat);
+    const std::wstring show_suggestions_text =
+        MenuTextForCommand(window, sutty::CommandId::kEditShowSuggestions);
+    const std::wstring toggle_suggestions_text =
+        MenuTextForCommand(window, sutty::CommandId::kEditToggleAutoSuggest);
     const bool menu_shortcuts =
         new_text.find(L"Ctrl+Shift+N") != std::wstring::npos &&
         copy_text.find(L"Ctrl+Shift+C") != std::wstring::npos &&
@@ -4137,19 +4151,25 @@ int main() {
         split_right_text.find(L"Ctrl+Shift+D") != std::wstring::npos &&
         split_down_text.find(L"Ctrl+Shift+E") != std::wstring::npos &&
         close_pane_text.find(L"Ctrl+Shift+W") != std::wstring::npos &&
+        tmux_compat_text.find(L"Ctrl+Shift+M") != std::wstring::npos &&
         find_text.find(L"Ctrl+F") != std::wstring::npos &&
+        show_suggestions_text.find(L"Ctrl+Shift+Space") !=
+            std::wstring::npos &&
+        toggle_suggestions_text.find(L'\t') == std::wstring::npos &&
         about_text.find(L'\t') == std::wstring::npos;
 
     const std::vector<ACCEL> accelerators =
         ReadAccelerators(window.accelerator_for_testing());
     const bool accelerator_contract =
-        accelerators.size() == 7 &&
+        accelerators.size() == 9 &&
         HasAccelerator(accelerators, sutty::CommandId::kFileNewSession,
                        FCONTROL | FSHIFT, 'N') &&
         HasAccelerator(accelerators, sutty::CommandId::kEditCopy,
                        FCONTROL | FSHIFT, 'C') &&
         HasAccelerator(accelerators, sutty::CommandId::kEditPaste,
                        FCONTROL | FSHIFT, 'V') &&
+        HasAccelerator(accelerators, sutty::CommandId::kEditShowSuggestions,
+                       FCONTROL | FSHIFT, VK_SPACE) &&
         HasAccelerator(accelerators, sutty::CommandId::kHelpTopics, 0, VK_F1) &&
         HasAccelerator(accelerators, sutty::CommandId::kSessionSplitRight,
                        FCONTROL | FSHIFT, 'D') &&
@@ -4157,12 +4177,14 @@ int main() {
                        FCONTROL | FSHIFT, 'E') &&
         HasAccelerator(accelerators, sutty::CommandId::kSessionClosePane,
                        FCONTROL | FSHIFT, 'W') &&
+        HasAccelerator(accelerators, sutty::CommandId::kSessionTmuxCompat,
+                       FCONTROL | FSHIFT, 'M') &&
         !HasAccelerator(accelerators, sutty::CommandId::kFileExit, FALT,
                         VK_F4) &&
         !HasAccelerator(accelerators, sutty::CommandId::kViewResetFont,
                         FCONTROL, '0');
 
-    // a window without a session is not an input target. Both
+    // P3-1/SUT-34: a window without a session is not an input target. Both
     // the menu command and the accelerator must report that state instead of
     // silently dropping the paste before the clipboard is read.
     const bool paste_menu_before_session = !EditPasteEnabled(window);
@@ -4441,7 +4463,7 @@ int main() {
         window.scroll_target_offset_for_testing() == 0 &&
         !window.scroll_target_pending_for_testing();
 
-    // overlay geometry. At offset 0 the thumb sits at the bottom;
+    // P1-07a-3: overlay geometry. At offset 0 the thumb sits at the bottom;
     // the track covers the last 10 DIP of the grid without changing its width.
     const int grid_left = static_cast<int>(window.grid_origin_x());
     const int grid_top = static_cast<int>(window.grid_origin_y());
@@ -4561,7 +4583,7 @@ int main() {
         bar.visible && bar.thumb.Height() == 16 &&
         bar.thumb.bottom == bar.track.bottom;
 
-    // grid hit-testing and absolute-line selection. A wide glyph at
+    // P1-07b-3: grid hit-testing and absolute-line selection. A wide glyph at
     // row 1/col 1 has a tail at col 2; selecting the tail must snap to the lead.
     std::shared_ptr<FrameSnapshot> selection_frame =
         MakeSelectionFrame(columns, rows, 25, 3000);
@@ -4594,7 +4616,7 @@ int main() {
         tail_snap && !window.selection_drag_active_for_testing() &&
         window.has_selection_for_testing();
 
-    // a live selection enables Edit > Copy; the command copies the
+    // P1-07b-4: a live selection enables Edit > Copy; the command copies the
     // worker's UTF-8 through the injected clipboard as CRLF UTF-16.
     const bool copy_menu_selected = EditCopyEnabled(window);
     fake->SetCopyText("one\ntwo");
@@ -4776,7 +4798,7 @@ int main() {
         ContainsText(window.status_text_for_testing(),
                      L"copy failed: selection expired");
 
-    // Paste is enabled whenever the session accepts input. The
+    // P1-07c-2: Paste is enabled whenever the session accepts input. The
     // command must read through the injected clipboard, normalize the whole
     // payload, and enqueue it as one atomic PostInput request.
     clipboard->SetReadText(L"one\r\ntwo");
@@ -4860,7 +4882,7 @@ int main() {
         clipboard->last_read_max_chars() == 64u * 1024u &&
         !clipboard->last_read_too_large();
 
-    // the adapter rejects 64 KiB + 1 UTF-16 units without
+    // P2-1/SUT-33: the adapter rejects 64 KiB + 1 UTF-16 units without
     // copying the text; the caller still reports the bounded paste status.
     clipboard->SetReadText(std::wstring(64u * 1024u + 1u, L'a'));
     const std::size_t inputs_before_large_paste = fake->inputs().size();
@@ -4945,7 +4967,7 @@ int main() {
     const bool pending_recovered =
         HasInput(*fake, "X") && window.pending_input_for_testing().empty();
 
-    // a queue-full paste must not look successful when the retry
+    // P3-2/SUT-36: a queue-full paste must not look successful when the retry
     // timer cannot be armed. Keep the bytes pending, expose the failure, and
     // allow a later notification to retry once the timer obstruction is gone.
     clipboard->SetReadText(L"stalled");
@@ -5044,7 +5066,7 @@ int main() {
         ContainsText(window.status_text_for_testing(),
                      L"paste too large (64 KiB)");
 
-    // under bracketed paste a control character is literal payload,
+    // P3-03b-3: under bracketed paste a control character is literal payload,
     // so it must not prompt. The seam still answers "no": receiving the paste
     // proves the prompt was skipped instead of auto-accepted.
     window.set_paste_confirmation_answer_for_testing(false);
@@ -5060,8 +5082,8 @@ int main() {
         fake->inputs().back() == "\x1b[200~a\x1b[31m\x1b[201~" &&
         !window.paste_cancelled_for_testing();
 
-    // Multi-line pastes stay guarded even in bracketed mode: the bracket only
-    // protects control characters, not a whole command list.
+    // RC-06-6a: a bracketed multi-line payload of visible text only is sent
+    // wrapped without a confirmation prompt.
     window.set_paste_confirmation_answer_for_testing(false);
     clipboard->SetReadText(L"one\ntwo");
     const std::size_t inputs_before_bracket_multiline = fake->inputs().size();
@@ -5071,7 +5093,23 @@ int main() {
         MAKEWPARAM(static_cast<WORD>(sutty::CommandId::kEditPaste), 0),
         0);
     const bool paste_confirm_bracket_multiline =
-        fake->inputs().size() == inputs_before_bracket_multiline &&
+        fake->inputs().size() == inputs_before_bracket_multiline + 1 &&
+        fake->inputs().back() == "\x1b[200~one\rtwo\x1b[201~" &&
+        !window.paste_cancelled_for_testing();
+
+    // Multi-line bracketed payloads that also carry a control character stay
+    // guarded; "No" sends nothing.
+    window.set_paste_confirmation_answer_for_testing(false);
+    clipboard->SetReadText(std::wstring(L"one\x1b[31m\ntwo"));
+    const std::size_t inputs_before_bracket_multiline_control =
+        fake->inputs().size();
+    SendMessageW(
+        window.hwnd(),
+        WM_COMMAND,
+        MAKEWPARAM(static_cast<WORD>(sutty::CommandId::kEditPaste), 0),
+        0);
+    const bool paste_confirm_bracket_multiline_control =
+        fake->inputs().size() == inputs_before_bracket_multiline_control &&
         window.paste_cancelled_for_testing() &&
         ContainsText(window.status_text_for_testing(), L"paste cancelled");
 
@@ -5312,7 +5350,8 @@ int main() {
         bracketed_at_limit && bracketed_over_limit &&
         paste_confirm_multiline && paste_confirm_control &&
         paste_confirm_no_bytes && paste_confirm_bracket_control_skipped &&
-        paste_confirm_bracket_multiline && paste_single_line_no_prompt &&
+        paste_confirm_bracket_multiline && paste_confirm_bracket_multiline_control &&
+        paste_single_line_no_prompt &&
         clamp_points && alt_no_selection && resize_cleared &&
         stop_selection_started && stop_selection_survived_frame &&
         close_deferred && close_completed && readonly_copy && readonly_alt &&
@@ -5351,7 +5390,8 @@ int main() {
         "paste_bracket_limit=%d paste_bracket_over=%d "
         "paste_confirm_multiline=%d paste_confirm_control=%d "
         "paste_confirm_no_bytes=%d paste_confirm_bracket_control=%d "
-        "paste_confirm_bracket_multiline=%d paste_plain_no_prompt=%d "
+        "paste_confirm_bracket_multiline=%d "
+        "paste_confirm_bracket_multiline_control=%d paste_plain_no_prompt=%d "
         "scroll_spans=%d capture_cancel=%d clamp=%d alt_no_selection=%d "
         "resize_cleared=%d stop_selection=%d "
         "close_paste=%d close_deferred=%d close=%d "
@@ -5379,9 +5419,9 @@ int main() {
         connection_entry ? 1 : 0,
         direct_draft_start ? 1 : 0,
         jump_entry ? 1 : 0,
+        initial ? 1 : 0,
         menu_shortcuts ? 1 : 0,
         accelerator_contract ? 1 : 0,
-        initial ? 1 : 0,
         wheel_three ? 1 : 0,
         target_held ? 1 : 0,
         wheel_settled ? 1 : 0,
@@ -5440,6 +5480,7 @@ int main() {
         paste_confirm_no_bytes ? 1 : 0,
         paste_confirm_bracket_control_skipped ? 1 : 0,
         paste_confirm_bracket_multiline ? 1 : 0,
+        paste_confirm_bracket_multiline_control ? 1 : 0,
         paste_single_line_no_prompt ? 1 : 0,
         scrolled_spans ? 1 : 0,
         capture_cancel ? 1 : 0,

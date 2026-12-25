@@ -9,11 +9,11 @@ namespace sutty::ssh {
 
 class SshJumpTunnel;
 
-// production single-hop loopback bridge. OpenDirectTcpip is performed
+// P2-05a-2 production single-hop loopback bridge. OpenDirectTcpip is performed
 // by Start() on the caller thread; after Start() the bridge owns the
 // direct-tcpip channel and a single thread owns the listener, accepted target
 // socket and jump channel for the rest of the bridge lifetime.
-// lifetime contract: the bridge borrows the jump tunnel's
+// AUD-15/ADR-013 lifetime contract: the bridge borrows the jump tunnel's
 // libssh2 session/socket as raw pointers; the tunnel must outlive the bridge.
 // Destroy in order: StopAndJoin() (or destroy) the bridge first, then Close()
 // the tunnel. Closing the tunnel while the bridge lives is a use-after-free.
@@ -30,7 +30,7 @@ public:
     // one bridge thread. The target must connect to local_port() within five
     // seconds. On failure the channel/listener/thread are all released and
     // error is role=jump with stage kDirectTcpip or kBridge. The tunnel must
-    // stay open until this bridge is stopped/joined or destroyed.
+    // stay open until this bridge is stopped/joined or destroyed (ADR-013).
     bool Start(const SshJumpTunnel& tunnel,
                const std::wstring& target_host,
                std::uint16_t target_port,

@@ -106,6 +106,10 @@ int main() {
     const std::wstring help = sutty::BuildHelpBody();
     ok = Contains(help, L"会话", "help_sessions") && ok;
     ok = Contains(help, L"新建会话 Ctrl+Shift+N", "help_new") && ok;
+    ok = Contains(help, L"复制连接新建标签/分屏", "help_duplicate") && ok;
+    ok = Contains(help, L"凭据已清除时打开预填对话框重新输入", "help_duplicate_prefill") && ok;
+    ok = Contains(help, L"最大化/还原窗格", "help_maximize") && ok;
+    ok = Contains(help, L"拖动分屏分隔条可调整比例", "help_divider_drag") && ok;
     ok = Contains(help, L"最多 8 个标签", "help_tabs") && ok;
     ok = Contains(help, L"32 个存活会话", "help_sessions_limit") && ok;
     ok = Contains(help, L"Ctrl+Shift+D", "help_split_right") && ok;
@@ -131,15 +135,30 @@ int main() {
                   "help_tmux_status") && ok;
     ok = Contains(help, L"历史筛选/空行 ↑ 召回", "help_tmux_assist") && ok;
     ok = Contains(help, L"探针当前目录优先", "help_tmux_cwd") && ok;
+    ok = Contains(help, L"Ctrl+Shift+M", "help_tmux_shortcut") && ok;
     ok = Contains(help, L"mouse off 的单行/软折行命令行左键定位光标",
                   "help_tmux_mouse_off") && ok;
-    ok = Contains(help, L"mouse on 时点击仍交给 tmux",
+    ok = Contains(help, L"mouse on 时普通点击仍交给 tmux",
                   "help_tmux_mouse_on") && ok;
-    ok = Contains(help, L"备用屏不支持本地拖选/复制",
-                  "help_tmux_no_selection") && ok;
+    ok = Contains(help, L"Ctrl+左键本地定位光标",
+                  "help_tmux_ctrl_click") && ok;
+    ok = Contains(help, L"Shift+左键开始备用屏本地选区",
+                  "help_tmux_shift_select") && ok;
+    ok = Contains(help, L"拖动选择当前备用屏可见文本",
+                  "help_tmux_drag_select") && ok;
+    ok = Contains(help, L"从当前帧复制",
+                  "help_tmux_alt_copy") && ok;
     ok = Contains(help, L"不支持 -L/-S 自定义 socket、嵌套 tmux、copy-mode 搜索/滚动接入",
                   "help_tmux_excluded") && ok;
     ok = Contains(help, L"不修改 tmux 配置", "help_tmux_no_config") && ok;
+    ok = Contains(help, L"备用屏滚轮转方向键", "help_alt_wheel_menu") && ok;
+    ok = Contains(help, L"默认开启，不持久化", "help_alt_wheel_runtime") && ok;
+    ok = Contains(help, L"每累计一个滚轮刻度发送 3 个无修饰 Up/Down 键",
+                  "help_alt_wheel_keys") && ok;
+    ok = Contains(help, L"Ctrl+滚轮始终调字号", "help_alt_wheel_ctrl") && ok;
+    ok = Contains(help, L"tmux 兼容模式且 shell 门控就绪时抑制备用屏滚轮转键",
+                  "help_alt_wheel_tmux") && ok;
+    ok = Contains(help, L"DECSET 1007", "help_alt_wheel_1007") && ok;
     ok = Contains(help, L"连接链（连接对话框）", "help_chain_section") && ok;
     ok = Contains(help, L"目标固定为链尾", "help_chain_tail") && ok;
     ok = Contains(help, L"最多 4 个 SSH 跳板、4 个代理、8 个链路节点",
@@ -164,7 +183,15 @@ int main() {
     ok = Contains(help, L"空行按 ↑", "help_history_empty_recall") && ok;
     ok = Contains(help, L"整条历史", "help_history_direct_recall") && ok;
     ok = Contains(help, L"bash/zsh/fish", "help_history_shells") && ok;
-    ok = Contains(help, L"Tab 填入但不回车", "help_history_tab") && ok;
+    ok = Contains(help, L"→ 或鼠标左键单击候选行填入", "help_history_accept") && ok;
+    ok = Contains(help, L"Tab 始终转发远端 Shell 原生补全并使当前行失效",
+                  "help_history_tab") && ok;
+    ok = Contains(help, L"Enter 始终提交当前行、不接受候选",
+                  "help_history_enter") && ok;
+    ok = Contains(help, L"自动显示命令建议", "help_suggest_auto") && ok;
+    ok = Contains(help, L"Ctrl+Shift+Space", "help_suggest_manual") && ok;
+    ok = Contains(help, L"同目标其他窗格（进程内共享，不落盘）",
+                  "help_history_shared") && ok;
     ok = Contains(help, L"cd 路径", "help_cd_prediction") && ok;
     ok = Contains(help, L"命令建议", "help_cd_header") && ok;
     ok = Contains(help, L"目录候选", "help_cd_candidates") && ok;

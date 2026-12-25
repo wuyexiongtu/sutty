@@ -10,8 +10,8 @@
 
 namespace sutty::terminal {
 
-// product terminal model. It is single-threaded: the owner (UI test,
-// then the worker) calls every mutating and reading method on one
+// P1-06a product terminal model. It is single-threaded: the owner (UI test,
+// then the P1-06b worker) calls every mutating and reading method on one
 // thread. The public header deliberately does not expose vterm.h.
 class ScreenModel {
 public:
@@ -72,7 +72,7 @@ public:
     bool CopyText(const TextRange& range, std::string* utf8,
                   TerminalError* error = nullptr) const;
 
-    // searches retained primary-screen history and the live
+    // P3-01b/R-08: searches retained primary-screen history and the live
     // primary grid for literal text. Matching is per line and cell-cluster
     // based; ASCII letters are compared case-insensitively, other code points
     // are exact. The alternate screen is rejected. Matches are ordered by line
@@ -92,7 +92,7 @@ public:
                   TextSearchResult* out,
                   TerminalError* error = nullptr) const;
 
-    // maps a retained primary-screen line id to a top_offset. A live
+    // P3-01c: maps a retained primary-screen line id to a top_offset. A live
     // line maps to 0; a history line is placed margin_rows below the top when
     // there is enough older history, otherwise clamped to the oldest row.
     // Rejects the alternate screen and line ids outside the retained range.
@@ -120,6 +120,8 @@ public:
     // keeps a thread-safe copy updated immediately after every Feed so the
     // UI can consult the live mode before a published frame is drained.
     bool bracketed_paste() const noexcept;
+    // DEC private mode 1007 ("alternate scroll") state parsed by the adapter.
+    bool alternate_scroll() const noexcept;
     Cursor cursor() const noexcept;
 
 private:

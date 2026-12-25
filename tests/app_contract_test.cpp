@@ -75,7 +75,7 @@ bool CheckMenus() {
     bool ok = true;
     ok &= CheckInt("menus", static_cast<int>(sutty::kMenuCount), 5);
 
-    const int expected_counts[] = {2, 3, 3, 6, 2};
+    const int expected_counts[] = {2, 5, 4, 10, 2};
     const wchar_t* expected_labels[] = {L"文件", L"编辑", L"视图", L"会话", L"帮助"};
     std::vector<sutty::CommandId> seen;
     int total = 0;
@@ -125,8 +125,11 @@ bool CheckMenus() {
                     command.id != sutty::CommandId::kViewIncreaseFont &&
                     command.id != sutty::CommandId::kViewDecreaseFont &&
                     command.id != sutty::CommandId::kViewResetFont &&
+                    command.id != sutty::CommandId::kEditToggleAutoSuggest &&
+                    command.id != sutty::CommandId::kEditShowSuggestions &&
                     command.id != sutty::CommandId::kHelpAbout &&
-                    command.id != sutty::CommandId::kHelpTopics) {
+                    command.id != sutty::CommandId::kHelpTopics &&
+                    command.id != sutty::CommandId::kViewAlternateScrollWheel) {
                     std::printf(
                         "FAIL unexpected_enabled id=%u\n",
                         static_cast<unsigned int>(command.id));
@@ -136,8 +139,8 @@ bool CheckMenus() {
         }
     }
 
-    ok &= CheckInt("commands_total", total, 16);
-    ok &= CheckInt("enabled_total", enabled_total, 6);
+    ok &= CheckInt("commands_total", total, 23);
+    ok &= CheckInt("enabled_total", enabled_total, 9);
     return ok;
 }
 
@@ -180,7 +183,7 @@ bool CheckSearchHighlight() {
         sutty::BuildSearchHighlightSpans(matches, visible, 0, 3, 0);
     ok &= CheckInt("search_spans.no_columns",
                    static_cast<int>(no_columns.size()), 0);
-    // scroll following: line 10 moves with the viewport instead of keeping
+    // d-3 scroll following: line 10 moves with the viewport instead of keeping
     // a stale screen row. The current marker follows the same match.
     const std::vector<std::uint64_t> scrolled = {15, 20, 10};
     const std::vector<SearchHighlightSpan> after_scroll =

@@ -593,6 +593,7 @@ bool ScreenModel::BuildSnapshot(int top_offset, ScreenSnapshot* out,
         snapshot.alt_screen = impl_->engine.alt_screen();
         snapshot.reverse = impl_->engine.reverse();
         snapshot.mouse_mode = impl_->engine.mouse_mode();
+        snapshot.alternate_scroll = impl_->engine.alternate_scroll();
         snapshot.bracketed_paste = impl_->engine.bracketed_paste();
         snapshot.cursor = impl_->engine.cursor();
 
@@ -950,8 +951,11 @@ std::string ScreenModel::current_directory_utf8() const
     return impl_->engine.current_directory_utf8();
 }
 
-bool CopyVisibleText(const ScreenSnapshot& snapshot, const TextRange& range,
-                     std::string* utf8, TerminalError* error)
+namespace {
+
+bool CopyVisibleTextImpl(const ScreenSnapshot& snapshot,
+                         const TextRange& range, bool allow_alt_screen,
+                         std::string* utf8, TerminalError* error)
 {
     if (utf8 == nullptr) {
         return FailInvalidArgument(error, L"copy output is null");
@@ -962,7 +966,7 @@ bool CopyVisibleText(const ScreenSnapshot& snapshot, const TextRange& range,
         return Fail(error, TerminalErrorCode::kNotInitialized,
                     L"visible snapshot is unavailable");
     }
-    if (snapshot.alt_screen) {
+    if (snapshot.alt_screen && !allow_alt_screen) {
         return FailInvalidArgument(
             error, L"copy is unavailable on the alternate screen");
     }
@@ -1050,6 +1054,21 @@ bool CopyVisibleText(const ScreenSnapshot& snapshot, const TextRange& range,
     }
 }
 
+}  // namespace
+
+bool CopyVisibleText(const ScreenSnapshot& snapshot, const TextRange& range,
+                     std::string* utf8, TerminalError* error)
+{
+    return CopyVisibleTextImpl(snapshot, range, false, utf8, error);
+}
+
+bool CopyVisibleTextOnAlternateScreen(const ScreenSnapshot& snapshot,
+                                      const TextRange& range,
+                                      std::string* utf8, TerminalError* error)
+{
+    return CopyVisibleTextImpl(snapshot, range, true, utf8, error);
+}
+
 bool ScreenModel::TakeDamage(ScreenDamage* out, TerminalError* error)
 {
     if (out == nullptr) {
@@ -1122,6 +1141,11 @@ bool ScreenModel::alt_screen() const noexcept
 bool ScreenModel::bracketed_paste() const noexcept
 {
     return impl_ != nullptr && impl_->engine.bracketed_paste();
+}
+
+bool ScreenModel::alternate_scroll() const noexcept
+{
+    return impl_ != nullptr && impl_->engine.alternate_scroll();
 }
 
 Cursor ScreenModel::cursor() const noexcept

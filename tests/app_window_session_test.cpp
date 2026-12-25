@@ -1,4 +1,4 @@
-// AppWindow owns a single session worker seam. This test uses a
+// P1-06b b-3: AppWindow owns a single session worker seam. This test uses a
 // deterministic worker so it can prove the UI-side contract without SSH:
 // generation/grid gating, resize coordination, basic input retry, and async
 // close ordering.
@@ -504,7 +504,7 @@ bool TestClickSequence() {
     return true;
 }
 
-// the close-confirmation modal pumps thread messages. A host-key
+// AUD-09: the close-confirmation modal pumps thread messages. A host-key
 // rejection dispatched inside it resets the tab in place and frees the old
 // SessionTab; the close path must re-resolve by id instead of using it.
 bool TestCloseConfirmTabReset() {
@@ -547,7 +547,7 @@ bool TestCloseConfirmTabReset() {
     return survived && IsWindow(window.hwnd()) == FALSE;
 }
 
-// 12: the stop and input-retry timers are window-owned and poll every
+// AUD-11/12: the stop and input-retry timers are window-owned and poll every
 // tab. Switching away must neither strand a background tab's queued input nor
 // leave a stopping background tab unfinished after its worker completes.
 bool TestCrossTabTimers() {
@@ -653,14 +653,14 @@ int main() {
 
     // Status bar context: the target identity and the shell-reported OSC 7
     // directory are visible, without the old technical STATUS/font prefix.
-    window.set_active_tab_connection_for_testing(L"demo", L"example-host", 2222);
-    fake->SetCurrentDirectory("/home/demo/work");
+    window.set_active_tab_connection_for_testing(L"jm", L"build-host", 2222);
+    fake->SetCurrentDirectory("/home/jm/work");
     fake->NotifyStateChanged();
     PumpMessages(window.hwnd());
     const std::wstring context_status = window.status_text_for_testing();
     const bool status_context =
         context_status.find(L"STATUS:") == std::wstring::npos &&
-        context_status.find(L"demo@example-host:2222  /home/demo/work") !=
+        context_status.find(L"jm@build-host:2222  /home/jm/work") !=
             std::wstring::npos;
     fake->SetCurrentDirectory("");
     fake->NotifyStateChanged();
@@ -739,7 +739,7 @@ int main() {
     const bool resized_frame_applied =
         window.has_screen_snapshot_for_testing() && HasMarker(window, L'E');
 
-    // a local double click selects the word, and a third press
+    // P3-02b-3: a local double click selects the word, and a third press
     // selects the whole visible line. The frame stays in the primary screen.
     fake->PushFrame(MakeTextFrame(resized_columns, resized_rows, 9, L"word"));
     PumpMessages(window.hwnd());
@@ -815,7 +815,7 @@ int main() {
         window.selection_focus_for_testing().column == 0 &&
         !window.selection_drag_active_for_testing();
 
-    // a frame that enabled 1003 mouse reporting routes a plain click
+    // F-04: a frame that enabled 1003 mouse reporting routes a plain click
     // through the worker instead of starting a local selection. The worker is
     // the only owner of the live mode/protocol encoding.
     fake->PushFrame(MakeFrame(resized_columns, resized_rows, 10, L'F', 0, 0, 3));
@@ -903,7 +903,7 @@ int main() {
         window.has_selection_for_testing() && shift_drag_active &&
         !window.selection_drag_active_for_testing();
 
-    // the real window class must produce double-click messages.
+    // P3-02b-1: the real window class must produce double-click messages.
     const bool class_style =
         (GetClassLongPtrW(window.hwnd(), GCL_STYLE) & CS_DBLCLKS) != 0;
 
@@ -957,7 +957,7 @@ int main() {
         fake->mouse_events().size() == mouse_before_shift_double &&
         window.has_selection_for_testing();
 
-    // losing capture while the remote button is held sends one
+    // AUD-21: losing capture while the remote button is held sends one
     // kButtonUp at the last reported cell and clears the pressed state.
     const std::size_t mouse_before_capture_loss = fake->mouse_events().size();
     SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
@@ -985,7 +985,7 @@ int main() {
         mouse_after_capture_loss == mouse_before_capture_loss + 3 &&
         fake->mouse_events().size() == mouse_after_capture_loss;
 
-    // scrolling while a remote button is held releases it first.
+    // AUD-21: scrolling while a remote button is held releases it first.
     window.set_scroll_state_for_testing(5, 0);
     const std::size_t mouse_before_scroll_release = fake->mouse_events().size();
     SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
@@ -1058,7 +1058,7 @@ int main() {
     const bool surrogate =
         HasInput(*fake, "\xF0\x9F\x98\x80");
 
-    // Alt+letter reaches the session as ESC+char (Meta). AltGr
+    // AUD-25: Alt+letter reaches the session as ESC+char (Meta). AltGr
     // (Ctrl+Alt) and Alt plus a control character keep their default handling.
     window.SetSessionModifiersForTesting(false, false, true);
     SendMessageW(window.hwnd(), WM_SYSCHAR, L'b', (1L << 29));
@@ -1082,7 +1082,7 @@ int main() {
     const bool retry_sent = HasInput(*fake, "R") &&
                             window.pending_input_for_testing().empty();
 
-    // background isolation: a reconnect on a non-active tab must
+    // P2-07c-3 background isolation: a reconnect on a non-active tab must
     // update only that tab's input/read-only flags and must never leak into
     // the active tab's status or input state.
     const std::uint32_t foreground_tab_id = window.active_tab_id_for_testing();
@@ -1105,7 +1105,7 @@ int main() {
         window.status_text_for_testing().find(L"connection lost") ==
             std::wstring::npos;
 
-    // reconnect is a non-terminal read-only state. The same worker
+    // P2-07c-3: reconnect is a non-terminal read-only state. The same worker
     // must keep the last frame visible, reject input, and expose the exact
     // connection-loss status text; reconnect success restores input.
     fake->SetConnectionState(SessionState::kReconnecting, 1, 5, 1000);
@@ -1199,7 +1199,7 @@ int main() {
     PumpMessages(window.hwnd(), 500);
     const bool close_completed = IsWindow(window.hwnd()) == FALSE;
 
-    // a terminal start failure owns the status bar and requests the
+    // P1-09a-2: a terminal start failure owns the status bar and requests the
     // foreground-only dialog once. The fake worker reports auth metadata, and
     // a secret-laden detail must never reach the visible text.
     bool failure_status = false;
@@ -1232,7 +1232,7 @@ int main() {
             failed.error.ssh_source = sutty::ssh::SshErrorSource::kLibssh2;
             failed.error.ssh_code = -18;
             failed.error.detail =
-                L"hunter2 C:\\Users\\demo\\.ssh\\id_rsa passphrase";
+                L"hunter2 C:\\Users\\jm\\.ssh\\id_rsa passphrase";
             fail_worker->Fail(std::move(failed));
             PumpMessages(fail_window.hwnd());
 
@@ -1247,7 +1247,7 @@ int main() {
             failure_status = text == expected;
             failure_no_secret =
                 text.find(L"hunter2") == std::wstring::npos &&
-                text.find(L"C:\\Users\\demo\\.ssh\\id_rsa") ==
+                text.find(L"C:\\Users\\jm\\.ssh\\id_rsa") ==
                     std::wstring::npos &&
                 text.find(L"passphrase") == std::wstring::npos;
             failure_prompted =

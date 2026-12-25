@@ -138,10 +138,10 @@ PasteSafetyInfo ClassifyPaste(std::string_view utf8) noexcept
 bool PasteNeedsConfirmation(const PasteSafetyInfo& info,
                             bool bracketed_paste) noexcept
 {
-    if (info.multiline) {
+    if (!bracketed_paste && info.control_chars) {
         return true;
     }
-    if (!bracketed_paste && info.control_chars) {
+    if (info.multiline && (!bracketed_paste || info.control_chars)) {
         return true;
     }
     return false;

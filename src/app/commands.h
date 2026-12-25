@@ -23,6 +23,13 @@ enum class CommandId : unsigned int {
     kSessionSplitDown = 1014,
     kSessionClosePane = 1015,
     kSessionTmuxCompat = 1016,
+    kEditToggleAutoSuggest = 1017,
+    kEditShowSuggestions = 1018,
+    kViewAlternateScrollWheel = 1019,
+    kSessionDuplicateNewTab = 1020,
+    kSessionDuplicateSplitRight = 1021,
+    kSessionDuplicateSplitDown = 1022,
+    kSessionTogglePaneMaximize = 1023,
 };
 
 struct ShortcutSpec {
@@ -59,6 +66,9 @@ inline constexpr CommandSpec kEditCommands[] = {
      {L"Ctrl+Shift+V", FCONTROL | FSHIFT, 'V', 0, true}},
     {CommandId::kEditFind, L"查找",
      {L"Ctrl+F", FCONTROL, 'F', 0, false}},
+    {CommandId::kEditToggleAutoSuggest, L"自动显示命令建议", {}, true},
+    {CommandId::kEditShowSuggestions, L"显示命令建议",
+     {L"Ctrl+Shift+Space", FCONTROL | FSHIFT, VK_SPACE, 0, true}},
 };
 
 inline constexpr CommandSpec kViewCommands[] = {
@@ -67,16 +77,22 @@ inline constexpr CommandSpec kViewCommands[] = {
     {CommandId::kViewDecreaseFont, L"减小字号",
      {L"Ctrl+-", FCONTROL, VK_OEM_MINUS, VK_SUBTRACT, false}},
     {CommandId::kViewResetFont, L"重置字号", {L"Ctrl+0", FCONTROL, '0', 0, false}},
+    {CommandId::kViewAlternateScrollWheel, L"备用屏滚轮转方向键", {}, true},
 };
 
 inline constexpr CommandSpec kSessionCommands[] = {
     {CommandId::kSessionReconnect, L"重新连接"},
     {CommandId::kSessionDisconnect, L"断开连接"},
-    {CommandId::kSessionTmuxCompat, L"tmux 兼容模式"},
+    {CommandId::kSessionTmuxCompat, L"tmux 兼容模式",
+     {L"Ctrl+Shift+M", FCONTROL | FSHIFT, 'M', 0, true}},
+    {CommandId::kSessionDuplicateNewTab, L"复制连接新建标签", {}, true},
+    {CommandId::kSessionDuplicateSplitRight, L"复制连接向右分屏"},
+    {CommandId::kSessionDuplicateSplitDown, L"复制连接向下分屏"},
     {CommandId::kSessionSplitRight, L"向右分屏",
      {L"Ctrl+Shift+D", FCONTROL | FSHIFT, 'D', 0, true}, true},
     {CommandId::kSessionSplitDown, L"向下分屏",
      {L"Ctrl+Shift+E", FCONTROL | FSHIFT, 'E', 0, true}},
+    {CommandId::kSessionTogglePaneMaximize, L"最大化/还原窗格"},
     {CommandId::kSessionClosePane, L"关闭窗格",
      {L"Ctrl+Shift+W", FCONTROL | FSHIFT, 'W', 0, true}},
 };

@@ -7,8 +7,8 @@
 
 namespace sutty::render {
 
-// placeholder cell metrics in DIP. The caller converts them to physical
-// pixels before calling ComputeGridLayout; replaces this source with
+// P1-03b placeholder cell metrics in DIP. The caller converts them to physical
+// pixels before calling ComputeGridLayout; P1-04 replaces this source with
 // real font metrics without changing the grid API.
 inline constexpr int kPlaceholderCellWidthDip = 8;
 inline constexpr int kPlaceholderCellHeightDip = 16;
@@ -34,7 +34,7 @@ struct GridCursor {
     unsigned row = 0;
     unsigned col = 0;
     bool visible = true;
-    // keep the remote DECSCUSR/DECTCEM style alongside the position.
+    // F-12: keep the remote DECSCUSR/DECTCEM style alongside the position.
     // shape follows libvterm: 1=block, 2=underline, 3=bar-left.
     bool blink = true;
     std::uint8_t shape = 1;
@@ -48,7 +48,7 @@ GridLayout ComputeGridLayout(
     unsigned cell_width,
     unsigned cell_height) noexcept;
 
-// Row-level dirty state for. It drives InvalidateRect row rectangles;
+// Row-level dirty state for P1-03b. It drives InvalidateRect row rectangles;
 // WM_PAINT still draws a complete D2D frame because target retention is not a
 // correctness guarantee.
 class GridDamage {

@@ -19,9 +19,9 @@ enum class FrameResult {
     kUnavailable
 };
 
-// D2D 1.0 software render-target wrapper. owns the software
-// target lifecycle, frame bracketing, resize, and target recreation;
-// adds the consecutive-recreation failure guard; adds a separate
+// P1-03a D2D 1.0 software render-target wrapper. P1-03a-C owns the software
+// target lifecycle, frame bracketing, resize, and target recreation; P1-03a-E
+// adds the consecutive-recreation failure guard; SUT-01 adds a separate
 // consecutive-frame failure budget so repeated EndFrame recreate errors cannot
 // bypass the fallback limit; grid and text rendering remain later phases.
 class D2DRenderer {
@@ -33,7 +33,7 @@ public:
     D2DRenderer& operator=(const D2DRenderer&) = delete;
 
     bool Initialize(HWND hwnd, unsigned width, unsigned height) noexcept;
-    // only a renderer already parked in kUnavailable (frame/target
+    // SUT-19: only a renderer already parked in kUnavailable (frame/target
     // failure budget exhausted) may be revived, and only from an explicit
     // display/DPI event. A failed recovery stays kUnavailable so WM_PAINT
     // cannot start retrying targets on every frame.
@@ -41,20 +41,20 @@ public:
     bool Resize(unsigned width, unsigned height) noexcept;
     bool BeginFrame() noexcept;
     void FillRect(const D2D1_RECT_F& rect, const D2D1_COLOR_F& color) noexcept;
-    // the single D2D text primitive. Callers own the glyph arrays and
+    // P1-04b-1: the single D2D text primitive. Callers own the glyph arrays and
     // font face for the duration of the call; the renderer only binds the brush
     // and issues DrawGlyphRun with natural measuring.
     bool DrawGlyphRun(
         const DWRITE_GLYPH_RUN& run,
         const D2D1_POINT_2F& baseline_origin,
         const D2D1_COLOR_F& color) noexcept;
-    // uses this for missing-glyph tofu; reuses it for underline
+    // P1-04b-4 uses this for missing-glyph tofu; P1-04c reuses it for underline
     // and strikethrough rectangles.
     bool DrawRect(
         const D2D1_RECT_F& rect,
         const D2D1_COLOR_F& color,
         float stroke_width) noexcept;
-    // per-pane viewport clipping. Push returns false without
+    // P4-07 P2-2: per-pane viewport clipping. Push returns false without
     // touching the clip stack when no frame/target is active; callers pop only
     // after a successful push.
     bool PushClip(const D2D1_RECT_F& rect) noexcept;
@@ -62,7 +62,7 @@ public:
     FrameResult EndFrame() noexcept;
 
     void DiscardTarget() noexcept;
-    // a released renderer reports E_NOTIMPL so callers can tell
+    // SUT-25: a released renderer reports E_NOTIMPL so callers can tell
     // "nothing implemented yet / already shut down" from a real success code.
     void Shutdown() noexcept;
 
@@ -78,10 +78,10 @@ public:
 
 #ifdef SUTTY_D2D_TEST_HOOKS
     // Test-only: simulate ID2D1HwndRenderTarget::EndDraw's HRESULT without
-    // replacing the real render target. Used by the failure-budget test.
+    // replacing the real render target. Used by the SUT-01 failure-budget test.
     void SetEndDrawResultForTesting(HRESULT result) noexcept;
     bool in_frame_for_testing() const noexcept { return in_frame_; }
-    // expose the mode the target actually accepted after
+    // P1-04d-3: expose the mode the target actually accepted after
     // SetTextAntialiasMode, rather than assuming the requested mode stuck.
     D2D1_TEXT_ANTIALIAS_MODE text_antialias_mode_for_testing() const noexcept {
         return target_ != nullptr ? target_->GetTextAntialiasMode()

@@ -87,11 +87,12 @@ bool TestConfirmationMatrix() {
         !PasteNeedsConfirmation(plain, false) &&
         !PasteNeedsConfirmation(plain, true) &&
         PasteNeedsConfirmation(multi, false) &&
-        PasteNeedsConfirmation(multi, true) &&
+        !PasteNeedsConfirmation(multi, true) &&
         PasteNeedsConfirmation(cr_multi, false) &&
-        PasteNeedsConfirmation(cr_multi, true) &&
+        !PasteNeedsConfirmation(cr_multi, true) &&
         PasteNeedsConfirmation(control, false) &&
         !PasteNeedsConfirmation(control, true) &&
+        PasteNeedsConfirmation(multi_control, false) &&
         PasteNeedsConfirmation(multi_control, true);
     if (!ok) {
         std::printf("paste_safety_case=confirm_matrix exit=1\n");

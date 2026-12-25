@@ -123,7 +123,8 @@ SessionBootstrap LoadSessionBootstrapFromEnvironment() {
 
     if (!has_host || !has_user || !has_key) {
         result.error =
-            L"单会话引导需要 SUTTY_SSH_HOST、SUTTY_SSH_USER 和 SUTTY_SSH_KEY（仅支持公钥认证）。";
+            L"单会话引导需要 SUTTY_SSH_HOST、SUTTY_SSH_USER 和 SUTTY_SSH_KEY；"
+            L"密码/口令不在 P1-06b 支持范围内。";
         return result;
     }
 

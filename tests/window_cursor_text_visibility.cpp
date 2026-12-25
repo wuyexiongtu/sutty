@@ -362,7 +362,7 @@ int main() {
             : Scan{};
     ReleaseCapture(block);
 
-    // the blink timer is focus-scoped. Drive both phases through the
+    // F-12: the blink timer is focus-scoped. Drive both phases through the
     // test seam instead of sleeping, then prove the off phase removes the
     // cursor fill without removing the terminal text layer.
     SetForegroundWindow(hwnd);
@@ -400,7 +400,7 @@ int main() {
             : Scan{};
     ReleaseCapture(blink_again);
 
-    // a steady cursor (blink=false, e.g. vim guicursor) must not arm
+    // P3-04b-3: a steady cursor (blink=false, e.g. vim guicursor) must not arm
     // the blink timer and must keep its fill on every frame. The dead phase
     // above is driven by the test seam; this style can never reach it.
     const bool steady_set = ApplyCursorStyle(window, kRow, kColumn, false, 2);

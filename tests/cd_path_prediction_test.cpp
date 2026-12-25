@@ -109,32 +109,32 @@ std::wstring RepeatAscii(wchar_t ch, std::size_t count) {
 int main() {
     bool parse = true;
     {
-        const std::wstring cwd = L"/home/demo/proj";
+        const std::wstring cwd = L"/home/jm/proj";
         parse &= CheckParse("parse.empty", ParseCdPathPredictionLine(L"cd ", cwd),
-                            true, CdPathRoot::kCwd, L"/home/demo/proj", L"", L"");
+                            true, CdPathRoot::kCwd, L"/home/jm/proj", L"", L"");
         parse &= CheckParse("parse.blank",
                             ParseCdPathPredictionLine(L"  cd   ", cwd), true,
-                            CdPathRoot::kCwd, L"/home/demo/proj", L"", L"");
+                            CdPathRoot::kCwd, L"/home/jm/proj", L"", L"");
         parse &= CheckParse("parse.tab",
                             ParseCdPathPredictionLine(L"cd\tdocs/su", cwd), true,
-                            CdPathRoot::kCwd, L"/home/demo/proj/docs", L"docs/",
+                            CdPathRoot::kCwd, L"/home/jm/proj/docs", L"docs/",
                             L"su");
         parse &= CheckParse("parse.relative",
                             ParseCdPathPredictionLine(L"cd docs", cwd), true,
-                            CdPathRoot::kCwd, L"/home/demo/proj", L"", L"docs");
+                            CdPathRoot::kCwd, L"/home/jm/proj", L"", L"docs");
         parse &= CheckParse("parse.dot",
                             ParseCdPathPredictionLine(L"cd ./", cwd), true,
-                            CdPathRoot::kCwd, L"/home/demo/proj", L"./", L"");
+                            CdPathRoot::kCwd, L"/home/jm/proj", L"./", L"");
         parse &= CheckParse("parse.parent",
                             ParseCdPathPredictionLine(L"cd ../", cwd), true,
-                            CdPathRoot::kCwd, L"/home/demo", L"../", L"");
+                            CdPathRoot::kCwd, L"/home/jm", L"../", L"");
         parse &= CheckParse("parse.parent_prefix",
                             ParseCdPathPredictionLine(L"cd ../pr", cwd), true,
-                            CdPathRoot::kCwd, L"/home/demo", L"../", L"pr");
+                            CdPathRoot::kCwd, L"/home/jm", L"../", L"pr");
         parse &= CheckParse(
             "parse.absolute_norm",
-            ParseCdPathPredictionLine(L"cd /home//demo/../demo/pr", cwd), true,
-            CdPathRoot::kAbsolute, L"/home/demo", L"/home//demo/../demo/", L"pr");
+            ParseCdPathPredictionLine(L"cd /home//jm/../jm/pr", cwd), true,
+            CdPathRoot::kAbsolute, L"/home/jm", L"/home//jm/../jm/", L"pr");
         parse &= CheckParse("parse.root",
                             ParseCdPathPredictionLine(L"cd /", cwd), true,
                             CdPathRoot::kAbsolute, L"/", L"/", L"");
@@ -158,9 +158,10 @@ int main() {
         const wchar_t* inactive_lines[] = {
             L"",          L"   ",       L"cd",         L"cdrom x",
             L"CD docs",   L"echo cd x", L"cd -",       L"cd -P",
-            L"cd docs ",  L"cd a b",    L"cd 'docs'",  L"cd \"docs\"",
-            L"cd $HOME",  L"cd *",      L"cd docs;ls", L"cd ~",
-            L"cd ~root/x", L"cd docs\n", L"cd docs\\x",
+            L"cd docs ",  L"cd a b",    L"cd $HOME",   L"cd *",
+            L"cd docs;ls", L"cd ~",     L"cd ~root/x", L"cd docs\n",
+            L"cd 'unclosed", L"cd \"unclosed", L"cd docs\\",
+            L"cd $(pwd)", L"cd docs|cat", L"cd docs>out",
         };
         for (std::size_t i = 0; i < sizeof(inactive_lines) /
                                            sizeof(inactive_lines[0]);
@@ -175,7 +176,7 @@ int main() {
                             ParseCdPathPredictionLine(L"cd /tmp", L""), false,
                             CdPathRoot::kNone, L"", L"", L"");
         parse &= CheckParse("parse.inactive_cwd_relative",
-                            ParseCdPathPredictionLine(L"cd docs", L"home/demo"),
+                            ParseCdPathPredictionLine(L"cd docs", L"home/jm"),
                             false, CdPathRoot::kNone, L"", L"", L"");
         parse &= CheckParse("parse.inactive_cwd_control",
                             ParseCdPathPredictionLine(L"cd docs", L"/home/\n"),
@@ -184,7 +185,7 @@ int main() {
         parse &= CheckWide("key.cwd",
                            CdPredictionDirectoryKey(
                                ParseCdPathPredictionLine(L"cd docs/su", cwd)),
-                           L"cwd:/home/demo/proj/docs");
+                           L"cwd:/home/jm/proj/docs");
         parse &= CheckWide("key.home",
                            CdPredictionDirectoryKey(
                                ParseCdPathPredictionLine(L"cd ~/a/b", cwd)),
@@ -197,6 +198,152 @@ int main() {
                            CdPredictionDirectoryKey(ParseCdPathPredictionLine(
                                L"git", cwd)),
                            L"");
+
+        // RC-06-2: token range / cursor-aware query and quoting/escaping.
+        const CdPathParseResult token_parse =
+            ParseCdPathPredictionLine(L"cd docs/sub", cwd);
+        parse &= CheckBool("token.range.active", token_parse.active, true);
+        parse &= CheckSize("token.range.begin", token_parse.token_begin, 3);
+        parse &= CheckSize("token.range.end", token_parse.token_end, 11);
+        parse &= CheckWide("token.range.query", token_parse.replacement_query,
+                           L"docs/sub");
+        const CdPathParseResult mid_parse =
+            ParseCdPathPredictionLine(L"cd docs/sub", cwd, 5);
+        parse &= CheckBool("token.mid.active", mid_parse.active, true);
+        parse &= CheckSize("token.mid.begin", mid_parse.token_begin, 3);
+        parse &= CheckSize("token.mid.end", mid_parse.token_end, 11);
+        parse &= CheckWide("token.mid.query", mid_parse.replacement_query,
+                           L"do");
+        parse &= CheckWide("token.mid.prefix", mid_parse.prefix, L"do");
+        parse &= CheckWide("token.mid.dirpart", mid_parse.directory_part, L"");
+        parse &= CheckWide("token.mid.cmdprefix", mid_parse.command_prefix,
+                           L"cd ");
+        parse &= CheckBool(
+            "token.outside.inactive",
+            !ParseCdPathPredictionLine(L"cp a  b", cwd, 5).active, true);
+        parse &= CheckBool(
+            "token.cursor_start.inactive",
+            !ParseCdPathPredictionLine(L"cd docs", cwd, 0).active, true);
+        parse &= CheckBool(
+            "token.cursor_before_space.inactive",
+            !ParseCdPathPredictionLine(L"cd docs", cwd, 2).active, true);
+
+        const CdPathParseResult quoted =
+            ParseCdPathPredictionLine(L"cd 'docs'", cwd);
+        parse &= CheckParse("quote.single", quoted, true,
+                            CdPathRoot::kCwd, cwd, L"", L"docs");
+        parse &= CheckWide("quote.single.query", quoted.replacement_query,
+                           L"docs");
+        parse &= CheckParse("quote.double",
+                            ParseCdPathPredictionLine(L"cd \"docs\"", cwd),
+                            true, CdPathRoot::kCwd, cwd, L"", L"docs");
+        const CdPathParseResult escaped =
+            ParseCdPathPredictionLine(L"cd docs\\x", cwd);
+        parse &= CheckParse("escape.simple", escaped, true,
+                            CdPathRoot::kCwd, cwd, L"", L"docsx");
+        const CdPathParseResult quoted_dir =
+            ParseCdPathPredictionLine(L"cd 'my dir'/f", cwd);
+        parse &= CheckParse("quote.directory", quoted_dir, true,
+                            CdPathRoot::kCwd, L"/home/jm/proj/my dir",
+                            L"'my dir'/", L"f");
+        parse &= CheckWide("quote.directory.replace",
+                           quoted_dir.replacement_query, L"my dir/f");
+        parse &= CheckWide("quote.directory.cmdprefix",
+                           quoted_dir.command_prefix, L"cd ");
+        const CdPathParseResult escaped_dir =
+            ParseCdPathPredictionLine(L"cd my\\ dir/fi", cwd);
+        parse &= CheckParse("escape.directory", escaped_dir, true,
+                            CdPathRoot::kCwd, L"/home/jm/proj/my dir",
+                            L"'my dir'/", L"fi");
+        std::wstring quoted_fill;
+        parse &= CheckBool(
+            "quote.fill",
+            FormatPathFillCommand(quoted_dir, L"file.txt", false,
+                                  &quoted_fill),
+            true);
+        parse &= CheckWide("quote.fill.value", quoted_fill,
+                           L"cd 'my dir'/file.txt");
+        parse &= CheckBool(
+            "quote.fill.dir",
+            FormatPathFillCommand(quoted_dir, L"sub", true, &quoted_fill),
+            true);
+        parse &= CheckWide("quote.fill.dir.value", quoted_fill,
+                           L"cd 'my dir'/sub/");
+        // CR25-03: POSIX double-quote backslash rules. Only $, `, ", \\ and
+        // newline are special inside double quotes; other \x keeps '\'.
+        const std::wstring bs(1, L'\\');
+        const std::wstring dq_bs_b = std::wstring(L"cd \"a") + bs + L"b\"";
+        const std::size_t dq_close = dq_bs_b.rfind(L'"');
+        parse &= CheckParse(
+            "quote.dq_non_special",
+            ParseCdPathPredictionLine(dq_bs_b, cwd, dq_close), true,
+            CdPathRoot::kCwd, cwd, L"", L"a\\b");
+        parse &= CheckWide(
+            "quote.dq_non_special.end.repl",
+            ParseCdPathPredictionLine(dq_bs_b, cwd).replacement_query,
+            L"a\\b");
+        const std::wstring dq_bs_path =
+            std::wstring(L"cd \"dir") + bs + L"name/sub\"";
+        const CdPathParseResult dq_bs_dir = ParseCdPathPredictionLine(
+            dq_bs_path, cwd, dq_bs_path.rfind(L'"'));
+        parse &= CheckParse("quote.dq_non_special.dir", dq_bs_dir, true,
+                            CdPathRoot::kCwd, cwd + L"/dir\\name",
+                            L"'dir\\name'/", L"sub");
+        parse &= CheckWide("quote.dq_non_special.dir.replace",
+                           dq_bs_dir.replacement_query, L"dir\\name/sub");
+        std::wstring dq_bs_fill;
+        parse &= CheckBool(
+            "quote.dq_non_special.fill",
+            FormatPathFillCommand(dq_bs_dir, L"file.txt", false,
+                                  &dq_bs_fill),
+            true);
+        parse &= CheckWide("quote.dq_non_special.fill.value", dq_bs_fill,
+                           L"cd 'dir\\name'/file.txt");
+        parse &= CheckWide(
+            "quote.dq_special.quote",
+            ParseCdPathPredictionLine(L"cd \"a\\\"b\"", cwd).replacement_query,
+            L"a\"b");
+        const std::wstring dq_esc_bs =
+            std::wstring(L"cd \"a") + bs + bs + L"b\"";
+        parse &= CheckWide(
+            "quote.dq_special.backslash",
+            ParseCdPathPredictionLine(dq_esc_bs, cwd,
+                                      dq_esc_bs.rfind(L'"'))
+                .replacement_query,
+            L"a\\b");
+        parse &= CheckWide(
+            "quote.dq_cursor_before_bs",
+            ParseCdPathPredictionLine(dq_bs_b, cwd, 5).replacement_query,
+            L"a");
+        parse &= CheckBool(
+            "quote.dq_cursor_after_bs.active",
+            ParseCdPathPredictionLine(dq_bs_b, cwd, 6).active, true);
+        parse &= CheckWide(
+            "quote.single_backslash_unchanged",
+            ParseCdPathPredictionLine(
+                std::wstring(L"cd 'a") + bs + L"b'", cwd).replacement_query,
+            L"a\\b");
+        parse &= CheckWide(
+            "escape.unquoted_backslash_unchanged",
+            ParseCdPathPredictionLine(std::wstring(L"cd a") + bs + L"b", cwd)
+                .replacement_query,
+            L"ab");
+        const std::wstring dq_dollar = std::wstring(L"cd \"a") + bs + L"$b\"";
+        parse &= CheckBool(
+            "quote.dollar_contract.still_inactive",
+            ParseCdPathPredictionLine(dq_dollar, cwd, dq_dollar.rfind(L'"'))
+                .active,
+            false);
+
+        // Surrogate pairs count as one code point for token ranges.
+        const std::wstring emoji_line = L"cd " + std::wstring(1, 0xD83D) +
+                                        std::wstring(1, 0xDE00) + L"/x";
+        const CdPathParseResult emoji_parse =
+            ParseCdPathPredictionLine(emoji_line, cwd);
+        parse &= CheckBool("emoji.active", emoji_parse.active, true);
+        parse &= CheckSize("emoji.begin", emoji_parse.token_begin, 3);
+        parse &= CheckSize("emoji.end", emoji_parse.token_end, 6);
+        parse &= CheckWide("emoji.prefix", emoji_parse.prefix, L"x");
     }
 
     bool listing = true;
@@ -239,7 +386,7 @@ int main() {
         const std::vector<std::wstring> entries = {
             L"cd projects",
             L"cd docs/sub/",
-            L"cd '/home/demo/my dir'",
+            L"cd '/home/jm/my dir'",
             L"cd \"/var/log\"",
             L"cd ./a/../b/",
             L"cd ~/work",
@@ -258,7 +405,7 @@ int main() {
         const std::unordered_set<std::wstring> names =
             ExtractHistoryDirectoryNames(entries);
         const wchar_t* expected[] = {
-            L"projects", L"docs", L"sub", L"home", L"demo",
+            L"projects", L"docs", L"sub", L"home", L"jm",
             L"my dir",   L"var",  L"log", L"a",    L"b",
             L"work",
         };
@@ -283,7 +430,7 @@ int main() {
 
     bool format = true;
     {
-        const std::wstring cwd = L"/home/demo/proj";
+        const std::wstring cwd = L"/home/jm/proj";
         const CdPathParseResult cwd_docs =
             ParseCdPathPredictionLine(L"cd docs/su", cwd);
         const CdPathParseResult cwd_root =
@@ -360,7 +507,7 @@ int main() {
 
     bool merged = true;
     {
-        const std::wstring cwd = L"/home/demo/proj";
+        const std::wstring cwd = L"/home/jm/proj";
         const CdPathParseResult parse_root =
             ParseCdPathPredictionLine(L"cd ", cwd);
         const std::vector<std::wstring> dirs = {
@@ -480,9 +627,107 @@ int main() {
         }
     }
 
+    bool rc062 = true;
+    {
+        const std::wstring cwd = L"/home/jm/proj";
+        // Hidden entries only show when the typed basename starts with '.'.
+        const std::vector<CdPathEntry> entries = {
+            {L".git", true}, {L".env", false}, {L"docs", true},
+            {L"file.txt", false}, {L"a b", true},
+        };
+        const std::vector<CdSuggestionItem> plain =
+            BuildPathSuggestionItems(ParseCdPathPredictionLine(L"cd ", cwd),
+                                     entries, {}, {});
+        rc062 &= CheckSize("rc062.hidden.cd.plain", plain.size(), 2);
+        if (plain.size() == 2) {
+            rc062 &= CheckWide("rc062.hidden.cd[0]", plain[0].display,
+                               L"cd 'a b'");
+            rc062 &= CheckWide("rc062.hidden.cd[1]", plain[1].display,
+                               L"cd docs");
+        }
+        const std::vector<CdSuggestionItem> dotted =
+            BuildPathSuggestionItems(ParseCdPathPredictionLine(L"cd .", cwd),
+                                     entries, {}, {});
+        rc062 &= CheckSize("rc062.hidden.dot.count", dotted.size(), 1);
+        if (!dotted.empty()) {
+            rc062 &= CheckWide("rc062.hidden.dot", dotted[0].display,
+                               L"cd .git");
+        }
+        const std::vector<CdSuggestionItem> cat_plain =
+            BuildPathSuggestionItems(ParseCdPathPredictionLine(L"cat ", cwd),
+                                     entries, {}, {});
+        rc062 &= CheckSize("rc062.hidden.cat.plain", cat_plain.size(), 3);
+        const std::vector<CdSuggestionItem> cat_dot =
+            BuildPathSuggestionItems(ParseCdPathPredictionLine(L"cat .", cwd),
+                                     entries, {}, {});
+        rc062 &= CheckSize("rc062.hidden.cat.dot", cat_dot.size(), 2);
+
+        // Path items carry a token replacement; history items leave it empty.
+        const CdPathParseResult root_parse =
+            ParseCdPathPredictionLine(L"cd ", cwd);
+        const std::vector<CdSuggestionItem> root_items =
+            BuildPathSuggestionItems(root_parse, entries, {}, {L"echo hi"});
+        rc062 &= CheckSize("rc062.repl.count", root_items.size(), 3);
+        if (root_items.size() == 3) {
+            rc062 &= CheckWide("rc062.repl.spaces", root_items[0].replacement,
+                               L"'a b'/");
+            rc062 &= CheckWide("rc062.repl.docs", root_items[1].replacement,
+                               L"docs/");
+            rc062 &= CheckWide("rc062.repl.history",
+                               root_items[2].replacement, L"");
+        }
+
+        const CdPathParseResult quoted_dir =
+            ParseCdPathPredictionLine(L"cat 'my dir'/f", cwd);
+        const std::vector<CdSuggestionItem> quoted_items =
+            BuildPathSuggestionItems(
+                quoted_dir, {{L"file.txt", false}}, {}, {});
+        rc062 &= CheckSize("rc062.quoted.count", quoted_items.size(), 1);
+        if (!quoted_items.empty()) {
+            rc062 &= CheckWide("rc062.quoted.replacement",
+                               quoted_items[0].replacement,
+                               L"'my dir'/file.txt");
+            rc062 &= CheckWide("rc062.quoted.fill",
+                               quoted_items[0].fill_command,
+                               L"cat 'my dir'/file.txt");
+        }
+
+        const CdPathParseResult dash_parse =
+            ParseCdPathPredictionLine(L"cd ", cwd);
+        const std::vector<CdSuggestionItem> dash_items =
+            BuildPathSuggestionItems(dash_parse, {{L"-dash", true}}, {}, {});
+        rc062 &= CheckSize("rc062.dash.count", dash_items.size(), 1);
+        if (!dash_items.empty()) {
+            rc062 &= CheckWide("rc062.dash.replacement",
+                               dash_items[0].replacement, L"./-dash/");
+            rc062 &= CheckWide("rc062.dash.display", dash_items[0].display,
+                               L"cd ./-dash");
+        }
+
+        const CdPathParseResult ls_my =
+            ParseCdPathPredictionLine(L"ls my", cwd);
+        const std::vector<CdSuggestionItem> ls_items =
+            BuildPathSuggestionItems(ls_my, {{L"my file.txt", false}}, {}, {});
+        rc062 &= CheckSize("rc062.ls.quote.count", ls_items.size(), 1);
+        if (!ls_items.empty()) {
+            rc062 &= CheckWide("rc062.ls.quote.replacement",
+                               ls_items[0].replacement, L"'my file.txt'");
+        }
+
+        const CdPathParseResult mid_parse =
+            ParseCdPathPredictionLine(L"cd docs/sub", cwd, 5);
+        const std::vector<CdSuggestionItem> mid_items =
+            BuildPathSuggestionItems(mid_parse, {{L"door", true}}, {}, {});
+        rc062 &= CheckSize("rc062.mid.count", mid_items.size(), 1);
+        if (!mid_items.empty()) {
+            rc062 &= CheckWide("rc062.mid.replacement",
+                               mid_items[0].replacement, L"door/");
+        }
+    }
+
     bool readonly = true;
     {
-        const std::wstring cwd = L"/home/demo/proj";
+        const std::wstring cwd = L"/home/jm/proj";
         const wchar_t* dir_commands[] = {L"cd ", L"pushd "};
         for (const wchar_t* line : dir_commands) {
             const CdPathParseResult parsed =
@@ -511,7 +756,7 @@ int main() {
         const CdPathParseResult cat_sub =
             ParseCdPathPredictionLine(L"cat docs/re", cwd);
         readonly &= CheckParse("ro.cat.sub", cat_sub, true,
-                               CdPathRoot::kCwd, L"/home/demo/proj/docs",
+                               CdPathRoot::kCwd, L"/home/jm/proj/docs",
                                L"docs/", L"re");
         readonly &= CheckBool("ro.cat.sub.command",
                               cat_sub.command == L"cat", true);
@@ -529,8 +774,8 @@ int main() {
             CdPathRoot::kCwd, cwd, L"", L"");
 
         const wchar_t* inactive[] = {
-            L"cat",       L"Cat x",    L"cat -n x",  L"cat a b",
-            L"cat 'x'",   L"cat a;ls", L"head -n 5 f", L"ls -l docs",
+            L"cat",       L"Cat x",    L"cat a b",
+            L"cat a;ls", L"head -n 5 f",
             L"grep x f",  L"pushd -",  L"stat $HOME/x",
         };
         for (const wchar_t* line : inactive) {
@@ -538,6 +783,20 @@ int main() {
                                   !ParseCdPathPredictionLine(line, cwd).active,
                                   true);
         }
+        readonly &= CheckParse(
+            "ro.cat.option_then_path",
+            ParseCdPathPredictionLine(L"cat -n x", cwd), true,
+            CdPathRoot::kCwd, cwd, L"", L"x");
+        readonly &= CheckParse(
+            "ro.cat.quoted",
+            ParseCdPathPredictionLine(L"cat 'x'", cwd), true,
+            CdPathRoot::kCwd, cwd, L"", L"x");
+        const CdPathParseResult ls_option =
+            ParseCdPathPredictionLine(L"ls -l docs", cwd);
+        readonly &= CheckParse("ro.ls.option_then_path", ls_option, true,
+                               CdPathRoot::kCwd, cwd, L"", L"docs");
+        readonly &= CheckWide("ro.ls.option.prefix", ls_option.command_prefix,
+                              L"ls -l ");
 
         const std::vector<CdPathEntry> entries = ParsePathListing(
             "docs/\nREADME.md\n\xE4\xB8\xAD\xE6\x96\x87 \xE6\x96\x87"
@@ -648,7 +907,7 @@ int main() {
 
     bool filemgmt = true;
     {
-        const std::wstring cwd = L"/home/demo/proj";
+        const std::wstring cwd = L"/home/jm/proj";
         const wchar_t* path_commands[] = {L"cp ",  L"mv ",   L"rm ",
                                           L"ln ",  L"touch "};
         for (const wchar_t* line : path_commands) {
@@ -660,15 +919,20 @@ int main() {
             filemgmt &= CheckWide("fm.cmd.prefix", parsed.command_prefix,
                                   std::wstring(line));
         }
-        filemgmt &= CheckBool(
-            "fm.cp.multi.off",
-            !ParseCdPathPredictionLine(L"cp -r a b", cwd).active, true);
+        const CdPathParseResult cp_multi =
+            ParseCdPathPredictionLine(L"cp -r a b", cwd);
+        filemgmt &= CheckParse("fm.cp.multi", cp_multi, true,
+                               CdPathRoot::kCwd, cwd, L"", L"b");
+        filemgmt &= CheckWide("fm.cp.multi.prefix", cp_multi.command_prefix,
+                              L"cp -r a ");
+        filemgmt &= CheckSize("fm.cp.multi.begin", cp_multi.token_begin, 8);
+        filemgmt &= CheckSize("fm.cp.multi.end", cp_multi.token_end, 9);
         filemgmt &= CheckBool(
             "fm.cp.option.off",
             !ParseCdPathPredictionLine(L"cp a -b", cwd).active, true);
-        filemgmt &= CheckBool(
-            "fm.mv.quote.off",
-            !ParseCdPathPredictionLine(L"mv 'a' b", cwd).active, true);
+        filemgmt &= CheckParse(
+            "fm.mv.quote", ParseCdPathPredictionLine(L"mv 'a' b", cwd), true,
+            CdPathRoot::kCwd, cwd, L"", L"b");
         filemgmt &= CheckBool(
             "fm.rm.meta.off",
             !ParseCdPathPredictionLine(L"rm a;ls", cwd).active, true);
@@ -711,9 +975,16 @@ int main() {
         filemgmt &= CheckBool(
             "fm.chmod.mode.off",
             !ParseCdPathPredictionLine(L"chmod 6", cwd).active, true);
-        filemgmt &= CheckBool(
-            "fm.chmod.option.off",
-            !ParseCdPathPredictionLine(L"chmod -R 644 a", cwd).active, true);
+        const CdPathParseResult chmod_option =
+            ParseCdPathPredictionLine(L"chmod -R 644 a", cwd);
+        filemgmt &= CheckParse("fm.chmod.option", chmod_option, true,
+                               CdPathRoot::kCwd, cwd, L"", L"a");
+        filemgmt &= CheckWide("fm.chmod.option.prefix",
+                              chmod_option.command_prefix, L"chmod -R 644 ");
+        filemgmt &= CheckSize("fm.chmod.option.begin",
+                              chmod_option.token_begin, 13);
+        filemgmt &= CheckSize("fm.chmod.option.end", chmod_option.token_end,
+                              14);
         filemgmt &= CheckBool(
             "fm.chmod.second.opt.off",
             !ParseCdPathPredictionLine(L"chmod 644 -x", cwd).active, true);
@@ -726,19 +997,19 @@ int main() {
         const CdPathParseResult chmod_sub =
             ParseCdPathPredictionLine(L"chmod +x docs/sh", cwd);
         filemgmt &= CheckParse("fm.chmod.sub", chmod_sub, true,
-                               CdPathRoot::kCwd, L"/home/demo/proj/docs",
+                               CdPathRoot::kCwd, L"/home/jm/proj/docs",
                                L"docs/", L"sh");
         filemgmt &= CheckWide("fm.chmod.sub.prefix",
                               chmod_sub.command_prefix, L"chmod +x ");
         const CdPathParseResult chown_sub =
-            ParseCdPathPredictionLine(L"chown demo:demo docs/re", cwd);
+            ParseCdPathPredictionLine(L"chown jm:jm docs/re", cwd);
         filemgmt &= CheckParse("fm.chown.sub", chown_sub, true,
-                               CdPathRoot::kCwd, L"/home/demo/proj/docs",
+                               CdPathRoot::kCwd, L"/home/jm/proj/docs",
                                L"docs/", L"re");
         const CdPathParseResult chgrp_sub =
             ParseCdPathPredictionLine(L"chgrp staff docs/re", cwd);
         filemgmt &= CheckParse("fm.chgrp.sub", chgrp_sub, true,
-                               CdPathRoot::kCwd, L"/home/demo/proj/docs",
+                               CdPathRoot::kCwd, L"/home/jm/proj/docs",
                                L"docs/", L"re");
 
         const std::vector<CdPathEntry> entries = {

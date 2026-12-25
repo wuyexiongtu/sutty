@@ -44,7 +44,7 @@ struct HostKeyInfo {
     std::string key_type;
     // The raw host key returned by libssh2_session_hostkey().
     std::string key_blob;
-    // chain position for UI prompts. 0 = not a chained node (legacy
+    // RC-04-3: chain position for UI prompts. 0 = not a chained node (legacy
     // single-host text). jump_index is 0 for the target and 1..4 for jumps.
     std::uint8_t jump_index = 0;
     std::uint8_t jump_count = 0;
@@ -55,7 +55,7 @@ struct HostKeyInfo {
 // byte-for-byte equal. Any difference is kChanged and is never overwritten.
 //
 // This store does not coordinate prompt ownership. Concurrent UI prompting and
-// waiting for another tab's decision belong to the prompt bridge.
+// waiting for another tab's decision belong to the P2-03a-2 prompt bridge.
 class HostKeyTrustStore {
 public:
     HostKeyTrustStore() = default;

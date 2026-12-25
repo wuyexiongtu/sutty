@@ -34,8 +34,9 @@ struct PasteSafetyInfo {
 // Scans text that has already been normalized for the PTY: line breaks are
 // '\r' (the clipboard normalizer emits CR) or '\n', and a CRLF pair counts as
 // one break. '\t' is allowed; everything else in C0, plus DEL and C1, is a
-// control character. With bracketed paste enabled the control characters are
-// literal payload, so only multi-line pastes still require confirmation.
+// control character. With bracketed paste enabled control characters are
+// literal payload, so a single-line paste never asks; a multi-line paste only
+// asks when it also carries control characters.
 PasteSafetyInfo ClassifyPaste(std::string_view utf8) noexcept;
 
 bool PasteNeedsConfirmation(const PasteSafetyInfo& info,

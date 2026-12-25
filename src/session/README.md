@@ -1,16 +1,74 @@
-# Session worker
+# Session worker (P1-06b/P1-07a)
 
-`src/session` 是 SSH 会话、终端模型与 Win32 UI 之间的边界。单个 `SessionWorker` 在独立线程上持有一个 `SshSession` 和一个 `ScreenModel`，UI 只接收不可变的 `FrameSnapshot`。
+`src/session` is the product boundary between the SSH session, the terminal
+model and the Win32 UI. A single `SessionWorker` owns one `SshSession` and one
+`ScreenModel` on one worker thread; the UI only receives immutable
+`FrameSnapshot` values.
 
-公共头文件不暴露 libssh2、libvterm、Win32 或 `HWND` 类型。`SessionObserver` 的通知只负责唤醒 UI，不携带帧也不直接绘制。
+The public headers intentionally expose no libssh2, libvterm, Win32 or
+`HWND` types. `SessionObserver` notifications must be turned into a UI wake-up
+by the app; they never carry a frame or draw anything themselves.
 
-## 职责与行为
+## Current status
 
-- **生命周期**：`Start()` 在同步校验后异步启动；连接、认证或打开 shell 失败通过状态与 `kStateChanged` 上报。`RequestStop()` 幂等且异步；手动重连由 `RequestReconnect()` 在已断开状态按新预算发起。
-- **输入与尺寸**：输入命令队列有界（256 条 / 64 KiB），`PostInput`、`PostKey`、`PostMouse` 全部成功或失败且不写入半截数据；resize 为 latest-wins。按键与鼠标编码在 worker 线程上基于实时终端模式完成。
-- **帧发布**：初始帧、resize 帧与最终帧绕过节流；普通输出约 60 Hz 合并发布。双帧邮箱在满时形成背压，`SessionFrameGate` 严格校验 generation 与尺寸。
-- **滚动与复制**：`PostScroll()` 为 latest-wins 历史偏移请求，备用屏恒为 0 并在输出、resize、停止时钳制；`CopyText()` 在主屏按文本范围生成 UTF-8（`\n` 分行），带超时。
-- **搜索与远端查询**：`PostSearch`/`PostRevealLine` 以 latest-wins 方式发布结果；`PostRemoteHistoryRequest` 通过只读 exec 通道读取远端 shell 历史；`PostCdDirectoryRequest` 以请求槽读取远端目录候选，带防抖、超时与每个 worker 的 LRU 缓存。
-- **状态与安全**：`status()` 线程安全，错误文本不含凭据或终端字节；停止、关闭与配置销毁路径清理 secrets。
+**b-1: worker and input queue.** `SessionWorkerImpl` runs one `SshSession` and
+one `ScreenModel` on a dedicated thread. It owns the bounded input queue, the
+latest-value resize slot and the two-frame publication mailbox. `Start()` is
+asynchronous after its synchronous validation; connect/authenticate/open-shell
+failures surface through `status()` and `kStateChanged`. The fake-session
+contract covers startup order, secret clearing, input delivery, resize,
+queue limits, stop priority and destruction; `sutty.exe` is still not linked
+to this library.
 
-`CreateSessionWorker()` 返回的 worker 持有配置（含凭据），observer 在 worker 到达 `kClosed`/`kFailed` 前必须保持有效。
+**b-2: publication throttle, notification coalescing and backpressure.**
+Initial, resize and final frames bypass the `kPublishIntervalMs` throttle;
+ordinary stdout updates are coalesced and retried through `repaint_pending_`.
+`kFrameReady` is sent at most once per unconsumed frame, and the mailbox pauses
+`Poll/ReadStdout` when its two slots are full. `SessionFrameGate` rejects zero,
+duplicate/older generations and dimension-mismatched frames; `Reset()` keeps the
+generation watermark.
+
+**b-3: AppWindow integration.** `AppWindow` owns one worker and one
+`SessionFrameGate`; observer callbacks only post `WM_APP + 1` to the UI thread.
+The UI takes the latest frame, rejects stale generations/old grids, and applies
+it with `SetScreenSnapshot`. `WM_SIZE` posts the new grid only after layout;
+`WM_CLOSE` stops input, calls `RequestStop()` and waits asynchronously before
+destroying the worker/HWND. Basic `WM_CHAR`/control-key input is retained in a
+bounded retry buffer. `sutty.exe` now links this library; the environment-only
+`SUTTY_SSH_*` bootstrap accepts public-key sessions.
+
+**b-4: real environment acceptance.** An optional
+`app_window_real_session_test` drives a hidden `AppWindow` with the real
+`SessionWorker` and real SSH: first frame, `WM_CHAR` input marker, `WM_SIZE`
+resize with matching worker/UI grid and advancing generation, a post-resize
+input marker, and asynchronous `WM_CLOSE`. Missing `SUTTY_TEST_SSH_*` prints
+`real=0` and is an explicit skip. Host Release/Debug and Win7 SP1 x64 real runs
+all pass; `.pub` must sit next to the configured private key.
+
+**P1-07a-1: scroll view contract.** `FrameSnapshot::scroll_max_offset` reports
+the retained primary-screen history range; it is always 0 on the alternate
+screen. `SessionWorker::PostScroll()` is a latest-wins request (0 follows the
+bottom, positive offsets select history); the worker snapshots with
+`SnapshotAt()` off the bottom, keeps a scrolled view anchored across output
+pushes, and clamps to the top, alternate screen and resize. The UI still never
+touches `ScreenModel`; AppWindow consumes the published range and offset.
+
+**P1-07a-2: window scroll input.** `AppWindow` stores the latest
+`scroll_max_offset`/target, consumes 3-line wheel notches with remainder
+accumulation, and maps `Shift+PageUp/PageDown` plus `Ctrl+Home/End` only on the
+primary screen with retained history. Unmodified Page/Home/End keys keep their
+P1-06b terminal-input path; Ctrl+wheel is left for P3-05. A rejected
+`PostScroll` retains its target for the next worker wake-up, and alt/stop/
+resize paths clear the view state.
+
+P1-06b freezes:
+
+- `FrameSnapshot` with monotonic `generation`;
+- `SessionFrameGate` for strict generation/dimension acceptance;
+- bounded input limits (256 commands / 64 KiB);
+- a two-frame publication mailbox with read backpressure;
+- roughly 60 Hz ordinary publication with forced initial/resize/final frames;
+- asynchronous stop and `kClosed`/`kFailed` terminal states;
+- no credentials or terminal bytes in `SessionError`.
+
+See `docs/phase-1/p1-06b-plan.md` for the full contracts and sub-batches.

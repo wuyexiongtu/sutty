@@ -165,7 +165,7 @@ bool CaseCapacity() {
     bool ok = Check(chain.Initialize(), "capacity.init");
     ok &= Check(chain.ready(), "capacity.ready");
 
-    // one glyph of capacity cannot hold "ABC". DWrite returns
+    // SUT-32: one glyph of capacity cannot hold "ABC". DWrite returns
     // ERROR_INSUFFICIENT_BUFFER; the chain must grow (1 -> 2 -> 4) and retry,
     // not report tofu.
     chain.SetShapeClusterGlyphCapacityForTesting(1);

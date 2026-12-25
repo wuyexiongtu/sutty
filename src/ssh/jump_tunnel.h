@@ -8,7 +8,7 @@ struct _LIBSSH2_SESSION;
 
 namespace sutty::ssh {
 
-// owns only the jump hop: transport, host-key verification and
+// P2-05a-1 owns only the jump hop: transport, host-key verification and
 // password/public-key authentication. It deliberately has no target endpoint
 // or shell API, so a failed jump can never start the target connection.
 class SshJumpTunnel final {
@@ -24,7 +24,7 @@ public:
     // closed before returning.
     bool Open(const SshJumpHopConfig& jump, SshError* error);
 
-    // open the jump transport over an already connected stream
+    // RC-04-2: open the jump transport over an already connected stream
     // (potentially through an earlier jump and this hop's ingress proxy chain).
     // remaining_timeout_ms covers this hop's SSH handshake/host-key decision;
     // authentication then gets the hop's full connect_timeout_ms budget.
@@ -34,7 +34,7 @@ public:
                         SshError* error);
 
     // Idempotent; releases the jump transport and authentication state.
-    // any LoopbackBridge started from this tunnel must be
+    // ADR-013: any LoopbackBridge started from this tunnel must be
     // StopAndJoin()'d or destroyed first; it borrows session()/socket().
     void Close() noexcept;
 
@@ -42,15 +42,15 @@ public:
     // authenticated.
     bool opened() const noexcept;
 
-    // consumes this authenticated session to open direct-tcpip.
+    // P2-05a-2 consumes this authenticated session to open direct-tcpip.
     // Null unless opened().
     _LIBSSH2_SESSION* session() const noexcept;
 
-    // Native Winsock socket for bridge select. Zero unless opened.
+    // Native Winsock socket for P2-05a-2 bridge select. Zero unless opened().
     // The jump transport retains ownership.
     std::uintptr_t socket() const noexcept;
 
-    // Remaining jump connection deadline for 's direct-tcpip open. Zero
+    // Remaining jump connection deadline for a-2's direct-tcpip open. Zero
     // unless opened() and the deadline has not expired.
     int remaining_timeout_ms() const noexcept;
 

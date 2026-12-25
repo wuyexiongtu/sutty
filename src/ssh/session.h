@@ -13,7 +13,7 @@
 
 namespace sutty::ssh {
 
-// owns the stable session contract. adds the concrete
+// P1-05a-1 owns the stable session contract. P1-05a-3 adds the concrete
 // libssh2-backed session without exposing libssh2 types here.
 enum class SshAuthMethod : std::uint8_t {
     kPassword = 0,
@@ -26,7 +26,7 @@ enum class SshStage : std::uint8_t {
     kConfig,
     kDns,
     kTcpConnect,
-    // freezes the proxy failure taxonomy. Proxy DNS/TCP failures use
+    // P2-04a-0 freezes the proxy failure taxonomy. Proxy DNS/TCP failures use
     // kProxyConnect; authentication/authorization failures use kProxyAuth;
     // a syntactically valid but rejected request uses kProxyResponse; malformed
     // proxy protocol data uses kProxyProtocol.
@@ -38,7 +38,7 @@ enum class SshStage : std::uint8_t {
     kHostKeyUnknown,
     kHostKeyChanged,
     kAuth,
-    // jump-only stages. kDirectTcpip covers opening the jump
+    // P2-05a-0 jump-only stages. kDirectTcpip covers opening the jump
     // channel and kBridge covers the local loopback listener/pump. Target
     // sessions keep using kChannel/kPty/kIo for their own lifecycle.
     kDirectTcpip,
@@ -50,8 +50,8 @@ enum class SshStage : std::uint8_t {
     kClosed,
 };
 
-// identifies which hop produced an SshError. The default target role
-// preserves every pre- message and log format.
+// P2-05a-0 identifies which hop produced an SshError. The default target role
+// preserves every pre-P2-05 message and log format.
 enum class SshConnectionRole : std::uint8_t {
     kTarget = 0,
     kJump,
@@ -87,7 +87,7 @@ enum class SshProxyAuthMethod : std::uint8_t {
     kUsernamePassword,
 };
 
-// transport-only proxy contract. Proxy credentials are memory-only and
+// P2-04a-0 transport-only proxy contract. Proxy credentials are memory-only and
 // must never be written to a file, registry or diagnostic detail. A kNone proxy
 // ignores the remaining fields; callers should still clear stale secrets.
 struct SshProxyConfig {
@@ -110,9 +110,9 @@ struct SshProxyConfig {
 };
 
 struct SshError {
-    // Default target preserves every pre- message and log format.
+    // Default target preserves every pre-P2-05 message and log format.
     SshConnectionRole role = SshConnectionRole::kTarget;
-    // 1-based failing node/proxy location. 0 means unset/target for
+    // RC-04-3: 1-based failing node/proxy location. 0 means unset/target for
     // jump_index and non-proxy for proxy_index; counts are 0 when not a chain.
     std::uint8_t jump_index = 0;
     std::uint8_t jump_count = 0;
@@ -140,7 +140,7 @@ const wchar_t* SshFailureKindName(SshFailureKind failure) noexcept;
 
 // Returns an empty string for an OK error. Format: stage=<name>
 // source=<name> code=<n> [role=jump] [detail=<text>]. role is omitted for the
-// target role so pre- diagnostics remain byte-compatible.
+// target role so pre-P2-05 diagnostics remain byte-compatible.
 std::wstring FormatSshError(const SshError& error);
 
 // Called for keyboard-interactive challenges. prompts may be empty. On true,
@@ -164,19 +164,20 @@ enum class SshHostKeyVerdict : std::uint8_t {
 // Called on the transport's owning thread after the SSH handshake and before
 // authentication. Return kAccept only after the caller has accepted the host
 // key. The callback must not access UI objects directly; the worker/UI bridge
-// is responsible for marshaling a decision. This interface requires the
-// callback on every successful transport connection; there is no known_hosts fallback.
+// is responsible for marshaling a decision. P2-03a-3 requires this callback for
+// every successful transport connection; there is no known_hosts fallback.
 using SshHostKeyVerifier = std::function<SshHostKeyVerdict(
     const HostKeyInfo& host_key)>;
 
-// Transport keepalive defaults; fixed values not exposed in the connection UI.
+// P2-07b-1 transport keepalive. Production defaults are frozen by
+// docs/p2-07-contract.md and are not exposed in the connection UI.
 struct SshKeepAliveConfig {
     std::uint32_t idle_ms = 30000;
     std::uint32_t interval_ms = 5000;
     std::uint32_t retry_count = 3;
 };
 
-// Chain limits: at most four SSH
+// RC-04-0 chain limits (docs/post-rc/rc-04-0-contract.md): at most four SSH
 // jump hops and four proxy hops across the whole chain.
 constexpr std::size_t kMaxSshJumpHops = 4;
 constexpr std::size_t kMaxSshProxyHops = 4;
@@ -203,20 +204,20 @@ struct SshEndpointConfig {
     std::wstring host;
     std::uint16_t port = 22;
     std::wstring user;
-    // logical/physical split. host/port remain the identity used for
+    // P2-05a-0 logical/physical split. host/port remain the identity used for
     // host-key trust and user text; an empty dial_host or zero dial_port falls
     // back to host/port. A jump target sets both to 127.0.0.1 and the bridge
     // port without changing the logical target identity.
     std::wstring dial_host;
     std::uint16_t dial_port = 0;
-    // ordered ingress proxy chain; empty preserves the direct path.
+    // RC-04-1 ordered ingress proxy chain; empty preserves the direct path.
     SshProxyChainConfig proxy_chain;
     // Required for a successful connection. The callback replaces the removed
     // known_hosts lookup; the app supplies an in-memory trust/UI bridge.
     SshHostKeyVerifier host_key_verifier;
     unsigned connect_timeout_ms = 10000;
     SshKeepAliveConfig keepalive;
-    // optional cooperative cancel polled while the TCP dial is in
+    // P4-03b-2: optional cooperative cancel polled while the TCP dial is in
     // progress. Null by default so tests and one-shot probes keep the old
     // behaviour; the session worker points it at its own stop flag so a window
     // close aborts a pending connect instead of waiting out the budget.
@@ -228,7 +229,7 @@ struct SshEndpointConfig {
 };
 
 // Terminal settings are kept separate so Connect() can finish host-key
-// verification before the UI asks for credentials. consumes this
+// verification before the UI asks for credentials. P1-05a-4 consumes this
 // when opening the pty/shell.
 struct SshTerminalConfig {
     std::wstring term = L"xterm-256color";
@@ -257,7 +258,7 @@ struct SshAuthConfig {
     ~SshAuthConfig() { ClearSecrets(); }
 };
 
-// jump hop: one ordered SSH jump between the local host and the
+// RC-04-1 jump hop: one ordered SSH jump between the local host and the
 // target. Every hop has its own endpoint (including an optional ingress proxy
 // chain), authentication, host-key verifier and connection deadline.
 struct SshJumpHopConfig {
@@ -276,7 +277,7 @@ struct SshJumpHopConfig {
 };
 
 // Legacy single-hop draft/validation envelope retained for ConnectionDraft
-// and pre- callers. Runtime chains use SshSessionConfig::jumps.
+// and pre-RC-04 callers. Runtime chains use SshSessionConfig::jumps.
 struct SshJumpConfig {
     SshJumpConfig() = default;
     SshJumpConfig(const SshJumpConfig&) = default;
@@ -309,7 +310,7 @@ struct SshSessionConfig {
     SshEndpointConfig endpoint;
     SshTerminalConfig terminal;
     SshAuthConfig auth;
-    // ordered jump hops, local-to-remote. Empty means no jump.
+    // RC-04-1 ordered jump hops, local-to-remote. Empty means no jump.
     std::vector<SshJumpHopConfig> jumps;
 
     void ClearSecrets() noexcept {
@@ -380,7 +381,7 @@ public:
     virtual bool Connect(const SshEndpointConfig& endpoint,
                          const SshTerminalConfig& terminal,
                          SshError* error) = 0;
-    // adopt a connected stream produced by a jump/proxy chain.
+    // RC-04-2: adopt a connected stream produced by a jump/proxy chain.
     // Implementations that cannot adopt preconnected streams fail closed; the
     // real libssh2 session overrides this.
     virtual bool ConnectWithSocket(const SshEndpointConfig& endpoint,
@@ -463,7 +464,7 @@ public:
         return false;
     }
 
-    // Caller-specified deadline overload. timeout_ms must be positive
+    // Caller-specified deadline overload (RC-02). timeout_ms must be positive
     // and bounds the whole read-only exec (channel open through output read).
     // The default forwards to the legacy overload above so existing test
     // doubles remain source-compatible; Libssh2Session enforces the deadline

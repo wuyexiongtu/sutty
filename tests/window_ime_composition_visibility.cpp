@@ -1,4 +1,4 @@
-// D2D composition overlay visibility. This captures a real software
+// P1-08b: D2D composition overlay visibility. This captures a real software
 // D2D frame with a fake IME backend, so the test observes the inline preview,
 // the opaque cover over committed text, the composition caret, and the hidden
 // block cursor without needing a real input method.

@@ -350,7 +350,7 @@ int main() {
         close_a_scan.ink > 0 && new_tab_scan.ink > 0;
     ReleaseCapture(capture);
 
-    // clicking the inactive tab must repaint the active background
+    // P2-01b-2: clicking the inactive tab must repaint the active background
     // and title with the same geometry the hit test resolved.
     SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
                  MAKELPARAM(tab_a_x, tab_a_y));
@@ -372,7 +372,7 @@ int main() {
         after_a_scan.energy > after_b_scan.energy;
     ReleaseCapture(after_click);
 
-    // a canvas-only invalidation still presents a full D2D frame.
+    // SUT-37: a canvas-only invalidation still presents a full D2D frame.
     // The following GDI text pass must repaint the tab titles even though the
     // update region does not include the strip. Before the full-client text DC
     // this erased every title until a resize produced a full-window paint.
@@ -400,7 +400,7 @@ int main() {
         repaint_a_scan.ink > 0 && repaint_b_scan.ink > 0;
     ReleaseCapture(after_canvas_repaint);
 
-    // a ninth tab must turn on the overflow controls instead of
+    // P2-01b-5b: a ninth tab must turn on the overflow controls instead of
     // disabling +. The strip auto-scrolls so the new active tab is visible;
     // one wheel notch then reveals the first tab and disables the left arrow.
     // Production caps at eight tabs; raise the test limit to keep this

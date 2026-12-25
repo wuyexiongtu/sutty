@@ -1,4 +1,4 @@
-// real Ubuntu SSH acceptance for the command-history popup.
+// P4-08 real Ubuntu SSH acceptance for the command-history popup.
 // Required environment: SUTTY_TEST_SSH_HOST, SUTTY_TEST_SSH_PORT,
 // SUTTY_TEST_SSH_USER, SUTTY_TEST_SSH_KEY. Optional:
 // SUTTY_TEST_EXPECT_SHELL=bash|zsh|fish (default bash), with matching seeded
@@ -329,14 +329,16 @@ bool RunAcceptance() {
             break;
         }
 
-        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+        // RC-06-2: Right accepts the selected candidate; Tab is forwarded to
+        // the remote shell for native completion.
+        SendMessageW(window.hwnd(), WM_KEYDOWN, VK_RIGHT, 0);
         PumpOnce();
         if (!WaitFor(window.hwnd(),
                      [&]() {
                          return !window.history_popup_visible_for_testing();
                      },
                      3000)) {
-            puts("FAIL tab did not hide popup");
+            puts("FAIL right did not hide popup");
             break;
         }
         if (!WaitFor(window.hwnd(),
@@ -346,7 +348,7 @@ bool RunAcceptance() {
                                  marker) > 0;
                      },
                      5000)) {
-            puts("FAIL tab fill not visible on terminal");
+            puts("FAIL right fill not visible on terminal");
             break;
         }
         const std::size_t before_enter = CountOccurrences(
@@ -383,7 +385,7 @@ bool RunAcceptance() {
 
         std::printf(
             "history_real_acceptance shell=%ls remote_entries=%zu popup=1 "
-            "tab=1 enter=1 host_key=%u exit=0\n",
+            "right=1 enter=1 host_key=%u exit=0\n",
             g_shell.c_str(), remote_entries, g_host_key_prompts);
         ok = true;
     } while (false);

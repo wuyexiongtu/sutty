@@ -1,7 +1,7 @@
-// background-channel render cost. The same dense snapshot is painted
+// P3-04c-1: background-channel render cost. The same dense snapshot is painted
 // twice: once with htop-like merged colour blocks and once with every cell on
 // the default background. The delta is the background channel's frame cost and
-// must stay within the 10% background-channel frame budget.
+// must stay within the 10% budget frozen in docs/p3-04-plan.md §4.3.
 
 #include "app_window.h"
 #include "terminal_types.h"

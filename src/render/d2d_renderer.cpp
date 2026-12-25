@@ -16,7 +16,7 @@ D2DRenderer::~D2DRenderer() {
 }
 
 bool D2DRenderer::Initialize(HWND hwnd, unsigned width, unsigned height) noexcept {
-    // same rule as Resize - never release a target that an open frame
+    // AUD-71: same rule as Resize - never release a target that an open frame
     // is still using.
     if (in_frame_) {
         return false;
@@ -72,10 +72,10 @@ bool D2DRenderer::TryRecover(HWND hwnd, unsigned width, unsigned height) noexcep
 }
 
 bool D2DRenderer::Resize(unsigned width, unsigned height) noexcept {
-    // state rejections must not overwrite the diagnostic that explains
+    // SUT-20: state rejections must not overwrite the diagnostic that explains
     // why the renderer is in this state; only the zero-size argument error
     // below is a fresh caller error.
-    // reject before the zero-size DiscardTarget path so an open frame
+    // AUD-71: reject before the zero-size DiscardTarget path so an open frame
     // keeps its target.
     if (in_frame_) {
         return false;
@@ -277,7 +277,7 @@ FrameResult D2DRenderer::EndFrame() noexcept {
     }
 
     if (FAILED(hr)) {
-        // a hard EndDraw failure must consume the same frame budget as
+        // AUD-17: a hard EndDraw failure must consume the same frame budget as
         // RECREATE; otherwise "create ok, EndDraw failed" rebuilds every frame.
         DiscardTarget();
         ++consecutive_frame_failures_;
@@ -300,7 +300,7 @@ void D2DRenderer::SetEndDrawResultForTesting(HRESULT result) noexcept {
 #endif
 
 void D2DRenderer::DiscardTarget() noexcept {
-    // an open frame owns the target; callers must end the frame first.
+    // AUD-71: an open frame owns the target; callers must end the frame first.
     if (in_frame_) {
         return;
     }
@@ -311,7 +311,7 @@ void D2DRenderer::DiscardTarget() noexcept {
 }
 
 void D2DRenderer::Shutdown() noexcept {
-    // never release a target that still has an open BeginDraw frame;
+    // AUD-71: never release a target that still has an open BeginDraw frame;
     // close it first so explicit mid-frame teardown stays well defined.
     if (in_frame_ && target_ != nullptr) {
         target_->EndDraw();
@@ -385,8 +385,8 @@ bool D2DRenderer::CreateTarget() noexcept {
         return RegisterTargetCreationFailure();
     }
 
-    // terminal body text defaults to ClearType on the opaque software
-    // target. If real output shows colour fringing, /d can drop to
+    // P1-04b-1: terminal body text defaults to ClearType on the opaque software
+    // target. If real output shows colour fringing, P1-04c/d can drop to
     // grayscale without changing the glyph-run API.
     target_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
 

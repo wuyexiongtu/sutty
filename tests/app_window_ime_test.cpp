@@ -1,4 +1,4 @@
-// IME message ownership and the single GCS_RESULTSTR commit path.
+// P1-08a: IME message ownership and the single GCS_RESULTSTR commit path.
 // The fake backend keeps this deterministic and makes the "preview must not
 // reach the PTY" and "result commits once" contracts observable without a
 // real input method.
@@ -362,7 +362,7 @@ int main() {
         return 1;
     }
     window.AdoptSessionWorkerForTesting(std::move(worker_owner));
-    // manual wake-ups must carry the active tab identity; a bare
+    // P2-01a-2: manual wake-ups must carry the active tab identity; a bare
     // WM_APP+1 message is now treated as belonging to an unknown tab.
     const LPARAM session_tab_id =
         static_cast<LPARAM>(window.active_tab_id_for_testing());
@@ -476,7 +476,7 @@ int main() {
     ok &= Check(window.ime_layout_for_testing().rows.empty(),
                 "end_clears_layout");
 
-    // committing an IME result while the search strip is open must not
+    // AUD-03: committing an IME result while the search strip is open must not
     // let a search-append allocation failure escape CommitImeResult's noexcept
     // boundary. The result stays consumed, the query is unchanged, and the
     // failure is visible instead of terminating the process.
@@ -973,7 +973,7 @@ int main() {
     ok &= Check(worker->inputs_for_testing().size() == inputs_before_font,
                 "font_no_input");
 
-    // Ctrl+wheel changes the font size and must cancel the active
+    // P3-05: Ctrl+wheel changes the font size and must cancel the active
     // composition before the cell metrics reflow.
     StartComposition(window.hwnd());
     fake_ime->PushReply(ImeReadResult::kOk, L"e");
@@ -1009,7 +1009,7 @@ int main() {
                 "ctrl_wheel_changes_font");
     window.set_font_size_for_testing(font_before);
 
-    // Ctrl+Plus routes through the same command path and must cancel an
+    // P3-05: Ctrl+Plus routes through the same command path and must cancel an
     // active composition before the cell metrics change.
     StartComposition(window.hwnd());
     fake_ime->PushReply(ImeReadResult::kOk, L"f");
@@ -1136,7 +1136,7 @@ int main() {
     }
     ok &= Check(read_limit_ok, "backend_read_limit");
 
-    // an input-language change, a mouse click, and a menu command
+    // P1-08d-1: an input-language change, a mouse click, and a menu command
     // each represent a new user intent. The active preview must be cancelled
     // before those paths can consume the event or dispatch a command.
     StartComposition(window.hwnd());
@@ -1214,7 +1214,7 @@ int main() {
     ok &= Check(worker->inputs_for_testing().size() == inputs_before_command,
                 "command_no_input");
 
-    // a normal frame is not a context switch. The first alt-screen
+    // P1-08d-2: a normal frame is not a context switch. The first alt-screen
     // frame cancels once; repeated alt-screen frames and leaving alt screen do
     // not cancel an active composition.
     const unsigned columns = window.grid_columns();
@@ -1314,7 +1314,7 @@ int main() {
 
     SendMessageW(window.hwnd(), WM_IME_ENDCOMPOSITION, 0, 0);
 
-    // the production DPI refresh path must cancel the composition
+    // P1-08d-4: the production DPI refresh path must cancel the composition
     // before its layout pass. A second window starts with a DPI different from
     // the live system value, so one WM_SETTINGCHANGE exercises the real
     // RefreshDpi()/QuerySystem() transition rather than an injected metric.
@@ -1463,7 +1463,7 @@ int main() {
 
     DestroyWindow(window.hwnd());
 
-    // arm the existing GDI family-copy fault before construction. A
+    // AUD-01b: arm the existing GDI family-copy fault before construction. A
     // noexcept constructor would terminate here; the fixed boundary must let
     // the test catch std::bad_alloc and continue.
     bool constructor_oom_caught = false;
@@ -1476,7 +1476,7 @@ int main() {
     }
     ok &= Check(constructor_oom_caught, "constructor_bad_alloc_caught");
 
-    // inject a clipboard allocation failure through the production
+    // AUD-01b: inject a clipboard allocation failure through the production
     // entry boundary. The reporter captures the fixed message instead of
     // opening a MessageBox in the test process.
     std::wstring reported_error;

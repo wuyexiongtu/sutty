@@ -1,4 +1,4 @@
-// serialize GUI tests across independent CTest processes. CTest's
+// R-11: serialize GUI tests across independent CTest processes. CTest's
 // RUN_SERIAL/RESOURCE_LOCK only coordinates one ctest invocation, while
 // Release and Debug trees may be launched concurrently. A global named mutex
 // held for the lifetime of the child test covers that case.
@@ -10,7 +10,7 @@
 
 namespace {
 
-// the longest GUI test TIMEOUT is 180 s (app_window_multi_session);
+// AUD-41: the longest GUI test TIMEOUT is 180 s (app_window_multi_session);
 // keep a margin so a concurrent CTest tree waits instead of mutex_timeout.
 constexpr DWORD kMutexWaitMs = 240000;
 

@@ -7,7 +7,7 @@ struct _LIBSSH2_CHANNEL;
 
 namespace sutty::ssh {
 
-// concrete session. This header deliberately exposes no libssh2
+// P1-05a-3 concrete session. This header deliberately exposes no libssh2
 // types; the transport stays a value member so its lifetime and tests remain
 // independent from the session lifecycle.
 class Libssh2Session final : public SshSession {
@@ -54,7 +54,7 @@ public:
     void Close() noexcept override;
     SshSessionState state() const noexcept override;
 
-    // internal accessor: the authenticated jump transport session.
+    // P2-05a-1 internal accessor: the authenticated jump transport session.
     // Null unless the transport is connected.
     _LIBSSH2_SESSION* session() const noexcept;
     std::uintptr_t socket() const noexcept;

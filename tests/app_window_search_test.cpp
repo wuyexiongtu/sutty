@@ -1,4 +1,4 @@
-// deterministic AppWindow search UI contract. A fake worker supplies
+// R-09: deterministic AppWindow search UI contract. A fake worker supplies
 // request ids/results directly, so this test does not depend on real SSH or
 // focus/timing outside the window message queue.
 #include "app_window.h"
@@ -311,7 +311,7 @@ public:
         Notify(SessionNotification::kFrameReady);
     }
 
-    // publish into the mailbox without a wake-up, simulating a failed
+    // R-01: publish into the mailbox without a wake-up, simulating a failed
     // PostMessage from the worker thread.
     void PushFrameSilently(FrameSnapshotPtr frame) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -420,7 +420,7 @@ struct Fixture {
     SearchFakeWorker* fake = nullptr;
 };
 
-// deterministic clipboard for the search paste accelerator.
+// AUD-24: deterministic clipboard for the search paste accelerator.
 class FixedClipboard final : public sutty::Clipboard {
 public:
     explicit FixedClipboard(std::wstring text) : text_(std::move(text)) {}

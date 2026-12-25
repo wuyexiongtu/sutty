@@ -6,10 +6,10 @@
 
 namespace sutty {
 
-// product bootstrap. The short-lived UI intentionally has no
+// P1-06b product bootstrap. The short-lived P1-06b UI intentionally has no
 // connection dialog or persistence; a single public-key session is configured
 // through the SUTTY_SSH_* environment variables. Passwords and passphrases are
-// deliberately not accepted here ( own them).
+// deliberately not accepted here (P2-02/P1-08 own them).
 struct SessionBootstrap {
     bool configured = false;
     ssh::SshSessionConfig config;

@@ -4,7 +4,7 @@
 
 namespace sutty {
 
-// all user-visible product copy for the About and Help surfaces lives
+// P4-04: all user-visible product copy for the About and Help surfaces lives
 // here so the dialogs and the tests assert against one source.
 constexpr wchar_t kAboutDialogTitle[] = L"关于 sutty";
 constexpr wchar_t kAboutProductLine[] = L"sutty SSH 终端";
@@ -29,7 +29,7 @@ struct OsVersionInfo {
 // GetVersionEx report 6.2 on a manifested Windows 10.
 OsVersionInfo QueryOsVersion();
 
-// "sutty SSH 终端\r\n版本 0.1.1 (x64)\r\n\r\n<notices>"
+// "sutty SSH 终端\r\n版本 0.1.2 (x64)\r\n\r\n<notices>"
 std::wstring BuildAboutBody();
 
 // Four fixed lines. Callers pass the dialog DPI; the OS block is injectable so

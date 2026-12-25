@@ -28,12 +28,12 @@ int main()
     sutty::secure::WipeBytes(nullptr, 8);
 
     bool string_ok = true;
-    std::string text = "SUTTY-CANARY";
+    std::string text = "P2-09-CANARY";
     sutty::secure::WipeString(text);
     string_ok &= Check(text.empty(), "wipe.string");
 
     bool wide_ok = true;
-    std::wstring wide = L"SUTTY-CANARY";
+    std::wstring wide = L"P2-09-CANARY";
     sutty::secure::WipeWideString(wide);
     wide_ok &= Check(wide.empty(), "wipe.wide");
 
@@ -41,7 +41,7 @@ int main()
     sutty::secure::WipeString(long_text);
     string_ok &= Check(long_text.empty(), "wipe.long-string");
 
-    // shrinking a string leaves the old bytes in [size, capacity);
+    // AUD-68: shrinking a string leaves the old bytes in [size, capacity);
     // WipeString must zero the whole retained storage, not only size().
     std::string shrunk(64, 'S');
     shrunk.resize(8);

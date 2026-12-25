@@ -1,27 +1,19 @@
 # Rebuild the frozen libssh2 Debug static library with /Z7, so its CodeView
 # symbols live inside libssh2.lib instead of a missing external PDB.
 #
-# Upstream libssh2 src/CMakeLists.txt appends /Zi in MSVC Debug, overriding
-# vcpkg's /Z7. vcpkg_copy_pdbs() only handles DLLs, so the static library's PDB
-# is never installed. The overlay patch removes only /Zi.
+# AUD-08: upstream libssh2 src/CMakeLists.txt appends /Zi in MSVC Debug,
+# overriding vcpkg's /Z7. vcpkg_copy_pdbs() only handles DLLs, so the static
+# library's PDB is never installed. The overlay patch removes only /Zi.
 
 [CmdletBinding()]
 param(
     [string]$DepsRoot = $env:SUTTY_DEPS_ROOT,
     [string]$SourceArchive = '',
-    [string]$CMake = '',
+    [string]$CMake = 'D:\Program Files\CMake\bin\cmake.exe',
     [string]$InstallDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $CMake) {
-    $command = Get-Command cmake.exe -ErrorAction SilentlyContinue
-    if ($null -eq $command) {
-        throw 'cmake.exe not found; pass -CMake or add CMake to PATH.'
-    }
-    $CMake = $command.Source
-}
 
 if ([string]::IsNullOrWhiteSpace($DepsRoot)) {
     $repoRoot = Split-Path -Parent $PSScriptRoot

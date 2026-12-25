@@ -1,4 +1,4 @@
-// background color channel end to end. A terminal snapshot with
+// P3-04b-1: background color channel end to end. A terminal snapshot with
 // ANSI/256/RGB/default backgrounds must convert into TextCell background
 // values (ConvertScreenCell) and paint as visible cell fills (D2D pass).
 
@@ -232,7 +232,7 @@ int main() {
 
     std::printf("startup.blank=1\n");
 
-    // SPI_SETHIGHCONTRAST broadcasts WM_SETTINGCHANGE with the new
+    // P3-05a-2: SPI_SETHIGHCONTRAST broadcasts WM_SETTINGCHANGE with the new
     // HIGHCONTRAST structure in lParam. The handler must consume that structure
     // instead of calling SPI_GETHIGHCONTRAST, which can deadlock against the
     // broadcaster. Fabricating the message also proves the production path is
@@ -311,7 +311,7 @@ int main() {
     snapshot.lines[row].cells[5].style.background = indexed(1);
     snapshot.lines[row].cells[6].style.background = indexed(208);
     snapshot.lines[row].cells[7].style.background = rgb(60, 120, 200);
-    // low-contrast explicit ink on the default paper must be repaired
+    // P3-05: low-contrast explicit ink on the default paper must be repaired
     // when high contrast is active. Use the actual system paper as the ink so
     // the pair is 1:1 regardless of the developer's current theme.
     const COLORREF system_paper = GetSysColor(COLOR_WINDOW);
@@ -398,7 +398,7 @@ int main() {
     }
     ReleaseCapture(capture);
 
-    // fix: the cell background must stay below the selection overlay.
+    // P3-04b-1 fix: the cell background must stay below the selection overlay.
     // Selecting the ANSI-red cell must blend the selection colour on top
     // (66/128/214 at 62% over 128/0/0), not hide it behind an opaque fill.
     bool selection_ok = false;
@@ -427,7 +427,7 @@ int main() {
         }
     }
 
-    // cell-level SGR 7 swaps fg/bg; DECSCNM only swaps defaults.
+    // P3-04b-2: cell-level SGR 7 swaps fg/bg; DECSCNM only swaps defaults.
     // Text-free cells make the resolved background the pixel under test.
     bool reverse_ok = false;
     bool global_ok = false;
@@ -577,7 +577,7 @@ int main() {
         }
     }
 
-    // forcing the system high-contrast bit must switch the D2D canvas
+    // P3-05: forcing the system high-contrast bit must switch the D2D canvas
     // from sutty's dark palette to the system COLOR_WINDOW role. The cell at
     // row 1 / column 8 is default-ink and text-free, so the sampled pixel is
     // the canvas itself rather than a glyph blend.
@@ -696,7 +696,7 @@ int main() {
                     Near(green, 120, 3) && Near(blue, 200, 3);
                 ReleaseCapture(gdi_capture);
             }
-            // GDI fallback: the same high-contrast canvas role must
+            // P3-05 GDI fallback: the same high-contrast canvas role must
             // replace the dark canvas even when D2D is unavailable.
             gdi_window.set_high_contrast_for_testing(true);
             for (unsigned attempt = 0; attempt < 3; ++attempt) {

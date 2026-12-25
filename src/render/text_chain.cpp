@@ -12,7 +12,7 @@ namespace {
 
 constexpr UINT32 kMetricCodepoint = L'M';
 constexpr wchar_t kClusterLocale[] = L"en-us";
-// DWrite's 3/2 estimate is not guaranteed. Cap retries so a malformed
+// SUT-32: DWrite's 3/2 estimate is not guaranteed. Cap retries so a malformed
 // font cannot turn one terminal cell into an unbounded allocation.
 constexpr UINT32 kMaxShapedGlyphsPerCluster = 32768;
 
@@ -66,7 +66,7 @@ bool DecodeCodepoint(
     return true;
 }
 
-// default-ignorable codepoints (variation selectors, ZWJ, bidi
+// AUD-37: default-ignorable codepoints (variation selectors, ZWJ, bidi
 // controls, ...) are consumed by GSUB or dropped by shaping; they need no
 // standalone cmap glyph in the face.
 bool IsDefaultIgnorable(UINT32 codepoint) noexcept {
@@ -90,7 +90,7 @@ struct StyleFaceCandidate {
     bool italic_fallback = false;
 };
 
-// candidate priority: exact bold/italic faces first, then a normal
+// P1-04c-4 candidate priority: exact bold/italic faces first, then a normal
 // face with the missing attribute synthesized. Italic fallback stays upright.
 std::size_t BuildStyleCandidates(
     GlyphStyle style,
@@ -190,7 +190,7 @@ public:
     }
 
     DWRITE_READING_DIRECTION STDMETHODCALLTYPE GetParagraphReadingDirection() override {
-        // BiDi reordering is not implemented; RTL text is shaped in
+        // AUD-67: BiDi reordering is not implemented; RTL text is shaped in
         // LTR order (documented in README 边界).
         return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
     }
@@ -284,7 +284,7 @@ public:
             script_analysis_ = *script_analysis;
             has_script_ = true;
         }
-        // keep every script run so mixed-script clusters can be shaped
+        // AUD-66: keep every script run so mixed-script clusters can be shaped
         // per segment instead of forcing the whole cluster through the first
         // script. The sink is called from COM; never let an allocation escape.
         try {
@@ -885,7 +885,7 @@ bool TextChain::ShapeCluster(
             default_script = analysis_sink.script_analysis();
         }
 
-        // shape each script run with its own script analysis. Fall
+        // AUD-66: shape each script run with its own script analysis. Fall
         // back to the whole cluster with the first (or default) script if the
         // analyzer did not return a contiguous partition.
         struct ShapeSegment {
@@ -955,7 +955,7 @@ bool TextChain::ShapeCluster(
             const wchar_t* segment_text = cluster.c_str() + segment.position;
             UINT32 glyph_count = 0;
 
-            // the 3/2 estimate is only a recommendation. DWrite reports
+            // SUT-32: the 3/2 estimate is only a recommendation. DWrite reports
             // ERROR_INSUFFICIENT_BUFFER (actualGlyphCount is not valid on
             // failure), so grow and retry instead of treating a small buffer as
             // a missing glyph.

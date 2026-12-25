@@ -1,4 +1,4 @@
-// per-pane wheel scrolling, scrollbar drag/hit-testing and
+// P4-07 P2-3: per-pane wheel scrolling, scrollbar drag/hit-testing and
 // alt-screen isolation. The focused extra pane must own its scroll state and
 // worker requests without touching the active tab's primary pane.
 
@@ -310,7 +310,7 @@ bool TestFocusedExtraScrollbarDrag() {
         (primary_geometry.thumb.top + primary_geometry.thumb.bottom) / 2;
     SendMouse(window.hwnd(), WM_LBUTTONDOWN, primary_thumb_x,
               primary_thumb_y);
-    // a left press inside a non-focused pane transfers focus
+    // P4-07 P3-1: a left press inside a non-focused pane transfers focus
     // first, then the scrollbar handler uses the newly focused pane.
     const bool click_focus_primary =
         window.focused_pane_id_for_tab_for_testing(101) == 101 &&

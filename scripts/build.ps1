@@ -4,6 +4,7 @@ param(
     [switch] $Clean,
     [switch] $Test,
     [switch] $CheckPe,
+    [switch] $IncrementalLink,
     [string] $DepsRoot = $env:SUTTY_DEPS_ROOT,
     [string] $PresetPrefix = 'win7-x64'
 )
@@ -15,8 +16,11 @@ $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 
 function Find-CMake {
     $command = Get-Command cmake.exe -ErrorAction SilentlyContinue
+    if ($null -eq $command -and (Test-Path -LiteralPath 'D:\Program Files\CMake\bin\cmake.exe')) {
+        return 'D:\Program Files\CMake\bin\cmake.exe'
+    }
     if ($null -eq $command) {
-        throw 'cmake.exe not found; add CMake to PATH.'
+        throw 'cmake.exe not found; add CMake to PATH or install it at D:\Program Files\CMake.'
     }
     return $command.Source
 }
@@ -82,9 +86,16 @@ try {
         Write-Host "build $config"
         $buildArguments = @('--build', '--preset', $preset)
         if ($config -eq 'Debug') {
-            # Serialize Debug builds to avoid an observed VS2019 parallel
-            # incremental/full link stall while writing debug PDBs.
-            $buildArguments += @('--', '/m:1')
+            # Serialize Debug builds to avoid parallel PDB contention, bypass
+            # VS2019 FileTracker (Tracker.exe wrapping link.exe makes
+            # Debug/PDB-heavy links hundreds of times slower), and disable
+            # incremental linking (.ilk), which can stall indefinitely on some
+            # machines. Pass -IncrementalLink to opt back in when a faster
+            # relink outweighs the hang risk.
+            $buildArguments += @('--', '/m:1', '/p:TrackFileAccess=false')
+            if (-not $IncrementalLink) {
+                $buildArguments += '/p:LinkIncremental=false'
+            }
         }
         & $cmake @buildArguments
         if ($LASTEXITCODE -ne 0) {

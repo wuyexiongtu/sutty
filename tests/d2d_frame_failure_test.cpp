@@ -105,7 +105,7 @@ int main() {
         after_reset_3.began && after_reset_3.result == sutty::render::FrameResult::kUnavailable &&
         reset_renderer.state() == sutty::render::RendererState::kUnavailable;
 
-    // a renderer parked in kUnavailable rejects Resize without touching
+    // SUT-20: a renderer parked in kUnavailable rejects Resize without touching
     // the requested size and without replacing the diagnostic.
     sutty::render::D2DRenderer resize_renderer;
     const bool resize_initialized = resize_renderer.Initialize(hwnd, width, height);
@@ -127,7 +127,7 @@ int main() {
         resize_renderer.last_hr() == D2DERR_RECREATE_TARGET &&
         resize_renderer.state() == sutty::render::RendererState::kUnavailable;
 
-    // explicit recovery from kUnavailable succeeds, clears the failure
+    // SUT-19: explicit recovery from kUnavailable succeeds, clears the failure
     // budget, and a fresh budget is re-armed afterwards.
     resize_renderer.SetEndDrawResultForTesting(S_OK);
     const bool recovered = resize_renderer.TryRecover(hwnd, width, height);
@@ -157,7 +157,7 @@ int main() {
         !uninitialized_renderer.TryRecover(hwnd, width, height) &&
         uninitialized_renderer.state() == sutty::render::RendererState::kUninitialized;
 
-    // Resize during an open frame is a state rejection; it keeps the
+    // SUT-20: Resize during an open frame is a state rejection; it keeps the
     // frame's diagnostic and the requested size, and the frame still ends.
     sutty::render::D2DRenderer frame_renderer;
     bool frame_resize_ok = false;
@@ -170,7 +170,7 @@ int main() {
                           frame_renderer.EndFrame() == sutty::render::FrameResult::kOk;
     }
 
-    // Initialize/DiscardTarget/zero-size Resize during an open frame
+    // AUD-71: Initialize/DiscardTarget/zero-size Resize during an open frame
     // must not release the in-use target; the frame still ends cleanly.
     sutty::render::D2DRenderer init_frame_renderer;
     bool init_frame_ok = false;
@@ -207,7 +207,7 @@ int main() {
             init_frame_renderer.EndFrame() == sutty::render::FrameResult::kOk;
     }
 
-    // non-RECREATE EndDraw failures must consume the same consecutive
+    // AUD-17: non-RECREATE EndDraw failures must consume the same consecutive
     // frame budget and park the renderer instead of rebuilding every frame.
     sutty::render::D2DRenderer hard_renderer;
     const bool hard_initialized = hard_renderer.Initialize(hwnd, width, height);

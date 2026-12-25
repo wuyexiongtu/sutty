@@ -6,7 +6,7 @@
 
 namespace sutty {
 
-// pure IME composition layout. It has no HWND, IMM32, D2D or font-chain
+// P1-08b: pure IME composition layout. It has no HWND, IMM32, D2D or font-chain
 // dependency; the caller supplies a physical-pixel width resolver when the
 // font chain can distinguish 1-cell and 2-cell clusters.
 struct CompositionCell {

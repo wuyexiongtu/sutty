@@ -1,4 +1,4 @@
-// product paint performance probe.
+// P3-06a-1 product paint performance probe.
 // This is evidence tooling, not a CTest: it drives the real AppWindow D2D
 // paint path and reports total plus phase timings under a fixed scene.
 #include "app_window.h"
@@ -75,7 +75,7 @@ struct Options {
     int runs = 3;
     int flood_mb = 10;
     double flood_budget_ms = 100.0;
-    std::string output_prefix = "app-window-perf";
+    std::string output_prefix = "p3-06a1-perf";
     bool help = false;
 };
 
@@ -132,7 +132,7 @@ struct RunResult {
     PhaseSummary phases;
 };
 
-// minimal latest-frame worker used only by the flood probe. It
+// P3-06c-1: minimal latest-frame worker used only by the flood probe. It
 // coalesces wake-ups exactly like the production worker's pending-notification
 // flag, so the UI sees one mailbox drain per published batch rather than one
 // WM_APP message per produced frame.
@@ -287,7 +287,7 @@ sutty::session::FrameSnapshotPtr MakeScrollFrame(
     return frame;
 }
 
-// 5,000-line scrollback worker. PostScroll only updates the latest
+// P3-06d-1: 5,000-line scrollback worker. PostScroll only updates the latest
 // target; a single producer observes that target and publishes at most one
 // frame per wake-up, so rapid wheel input cannot build an unbounded queue.
 class ScrollWorker final : public sutty::session::SessionWorker {
@@ -521,7 +521,7 @@ void PrintUsage() {
         << "  --dpi 96|120|168          fixed AppWindow DPI, default 96\n"
         << "  --grid 80x24,200x50       grids to measure, default both\n"
         << "  --scene full|cursor|dirty|flood|scroll|all  default all\n"
-        << "  --profile p0|text         p0 = dense scene, text = plain text\n"
+        << "  --profile p0|text         p0 = P0-02 dense scene, text = plain text\n"
         << "  --warmup N                warmup frames, default 20\n"
         << "  --frames N                measured frames, default 100\n"
         << "  --runs N                  repetitions per scene/grid, default 3\n"
@@ -809,9 +809,9 @@ void FillSnapshot(
     const D2D1_COLOR_F muted = D2D1::ColorF(0.63f, 0.66f, 0.71f, 1.0f);
 
     if (p0_profile) {
-        // scene: full grid of spaces, mixed text, underline/selection
+        // P0-02 scene: full grid of spaces, mixed text, underline/selection
         // rows, 16x16 ANSI blocks, and filled lower rows. This is the scene
-        // used for the 80x24 gate baseline, not the lighter text smoke.
+        // used for the 80x24 gate baseline, not the lighter a-1 text smoke.
         for (sutty::render::TextRow& row : snapshot.rows) {
             for (sutty::render::TextCell& cell : row.cells) {
                 cell.cluster.assign(1, L' ');
@@ -819,7 +819,7 @@ void FillSnapshot(
                 cell.color = muted;
             }
         }
-        PutText(snapshot, 0, 0, L"D2D 1.0 + DWrite 1.0 | terminal grid", primary);
+        PutText(snapshot, 0, 0, L"P0-02 D2D 1.0 + DWrite 1.0 | terminal grid", primary);
         PutText(snapshot, 1, 0, L"ASCII: The quick brown fox jumps over the lazy dog 0123456789 !@#$%^&*() []{} <> /\\ | ~", primary);
         PutText(snapshot, 2, 0, L"CJK: 中文测试 · 日本語 · 한국어 · 全角：（）【】、。；：！？", primary);
         PutText(snapshot, 3, 0, L"Symbols: ─│┌┐└┘├┤┬┴┼ █▓▒░ →←↑↓ ✓ ✗ ⚡", primary);
@@ -850,7 +850,7 @@ void FillSnapshot(
         return;
     }
 
-    PutText(snapshot, 0, 0, L"AppWindow paint probe", primary);
+    PutText(snapshot, 0, 0, L"P3-06a-1 AppWindow paint probe", primary);
     PutText(snapshot, 1, 0, L"ASCII: Aa 0123 [] {} # @ % + - * / = < >", muted);
     PutText(snapshot, 2, 0, L"CJK: 中文 简体 繁體 日本語 カタカナ 한국어", primary);
     const wchar_t pattern[] = L"abcdefghijklmnopqrstuvwxyz0123456789";
@@ -1539,7 +1539,7 @@ int main(int argc, char** argv) {
         std::cerr << "app_window_perf output_open=failed\n";
         return 1;
     }
-    text << "# sutty AppWindow paint probe\n";
+    text << "# sutty P3-06a-1 AppWindow paint probe\n";
     text << "# grid scene run frames total/shell/text_build/background/overlay/"
             "text_draw/composition/cursor/scrollbar/present/gdi_text/fallback "
             "p50/p95/p99/max cpu private gdi user clean d2d close exit\n";

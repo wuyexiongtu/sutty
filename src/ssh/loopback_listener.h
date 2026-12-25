@@ -8,7 +8,7 @@
 
 namespace sutty::ssh::detail {
 
-// internal listener. The caller binds/listens on its thread, then
+// P2-05a-2 internal listener. The caller binds/listens on its thread, then
 // transfers ownership to the single bridge thread, which is the only thread
 // allowed to accept or close the listening socket. Binding on the caller is
 // necessary so the bridge port can be reported before the target connects.

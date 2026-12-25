@@ -1,4 +1,4 @@
-// Win7 SP1 x64 four-pane real-SSH acceptance.
+// P4-07 P5-2: Win7 SP1 x64 four-pane real-SSH acceptance.
 // Gated by the same SUTTY_TEST_SSH_* variables as app_window_real_session_test;
 // returns 77 (skip) when the environment is absent.
 

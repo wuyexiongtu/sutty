@@ -1,5 +1,6 @@
 #include "pane_tree.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace sutty {
@@ -201,7 +202,8 @@ bool ValidateRec(const PaneNode* node,
         return true;
     }
     if (node->pane_id != 0 || !IsValidAxis(node->axis) ||
-        node->ratio_permille != kDefaultSplitRatioPermille ||
+        node->ratio_permille < kMinSplitRatioPermille ||
+        node->ratio_permille > kMaxSplitRatioPermille ||
         node->first == nullptr || node->second == nullptr) {
         return false;
     }
@@ -285,6 +287,29 @@ bool PaneTree::Split(SplitAxis axis, std::uint32_t new_pane_id) {
     }
     ++pane_count_;
     focused_pane_id_ = new_pane_id;
+    return true;
+}
+
+bool PaneTree::SetSplitRatio(std::uint32_t path_bits, unsigned depth,
+                             int ratio_permille) noexcept {
+    if (root_ == nullptr || depth > 8) {
+        return false;
+    }
+    PaneNode* node = root_.get();
+    for (unsigned i = 0; i < depth; ++i) {
+        if (node == nullptr || node->leaf) {
+            return false;
+        }
+        const unsigned shift = depth - 1u - i;
+        const bool second = ((path_bits >> shift) & 1u) != 0;
+        node = second ? node->second.get() : node->first.get();
+    }
+    if (node == nullptr || node->leaf || !IsValidAxis(node->axis)) {
+        return false;
+    }
+    node->ratio_permille =
+        std::clamp(ratio_permille, kMinSplitRatioPermille,
+                   kMaxSplitRatioPermille);
     return true;
 }
 

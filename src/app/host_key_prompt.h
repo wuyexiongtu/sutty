@@ -15,7 +15,7 @@
 
 namespace sutty {
 
-// process-memory host-key decision coordinator.
+// P2-03a-2b: process-memory host-key decision coordinator.
 //
 // The transport calls Request() from its worker thread. The first request for
 // an unknown host:port invokes Poster once; all other requests for the same

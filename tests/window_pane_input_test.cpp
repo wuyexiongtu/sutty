@@ -1,4 +1,4 @@
-// focus model, click hit-testing, and pane-directed keyboard,
+// P4-07 P3-1: focus model, click hit-testing, and pane-directed keyboard,
 // IME, clipboard and frame delivery. The focused pane owns input regardless of
 // whether it is the active tab's primary or an extra split pane.
 

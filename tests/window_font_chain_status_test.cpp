@@ -1,4 +1,4 @@
-// a failed font chain must be visible in the status bar instead of
+// SUT-31: a failed font chain must be visible in the status bar instead of
 // reporting STATUS: ready while the grid is only a placeholder.
 #include "app_window.h"
 

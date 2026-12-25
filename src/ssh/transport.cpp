@@ -298,7 +298,7 @@ bool SshTransport::CompleteHandshake(const SshEndpointConfig& endpoint,
         return false;
     }
 
-    // the transport no longer reads known_hosts. Every successful
+    // P2-03a-3: the transport no longer reads known_hosts. Every successful
     // connection must receive an explicit decision from the caller's in-memory
     // trust/UI bridge. An empty verifier fails closed at the host-key stage;
     // callers that only exercise DNS/TCP/handshake failures may omit it because

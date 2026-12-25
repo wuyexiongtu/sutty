@@ -396,7 +396,7 @@ bool TestReleaseIdempotent() {
     return ok;
 }
 
-// a repeated release must not ioctlsocket a handle recycled after the
+// AUD-30: a repeated release must not ioctlsocket a handle recycled after the
 // tunnel closed. Nonblocking recv reports WSAEWOULDBLOCK; a polluted blocking
 // socket reports WSAETIMEDOUT under SO_RCVTIMEO instead.
 bool RecycledHandleUntouched(LoopbackBridge& bridge,
@@ -551,7 +551,7 @@ bool TestRealBridge(bool* ran, bool* timeout_ran) {
     ok &= CheckBool("real.port_closed", PortIsAccepting(local_port), false);
     ok &= CheckBool("real.tunnel_after_bridge", tunnel.opened(), true);
 
-    // cancel an active bridge before any target client connects.
+    // P2-05c-4a: cancel an active bridge before any target client connects.
     // StopAndJoin must wake the accept wait, release the one-shot listener and
     // leave the jump tunnel usable for the next bridge.
     LoopbackBridge cancel_bridge;
@@ -610,7 +610,7 @@ bool TestRealBridge(bool* ran, bool* timeout_ran) {
         timeout_bridge.StopAndJoin();
     }
 
-    // WaitAndJoin already released the resources; StopAndJoin and the
+    // AUD-30: WaitAndJoin already released the resources; StopAndJoin and the
     // destructor repeat the release and must keep the terminal state intact.
     const std::uintptr_t stale_jump_handle = tunnel.socket();
     bridge.StopAndJoin();

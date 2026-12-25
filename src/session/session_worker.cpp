@@ -196,7 +196,7 @@ std::string BuildCdDirectoryQueryCommand(const CdDirectoryQuery& query) {
     std::string command = "/bin/sh -c '";
     command +=
         "d=\"$1\"; if [ \"$2\" = 1 ]; then d=\"$HOME/$1\"; fi; "
-        "exec ls -1p \"$d\"";
+        "exec ls -1pA \"$d\"";
     command += "' sh ";
     command += ShellSingleQuote(query.directory);
     command += query.root == CdDirectoryQueryRoot::kHome ? " 1" : " 0";
@@ -447,10 +447,10 @@ void EmitReconnectEvent(diag::Event event, std::uint32_t attempt = 0,
     diag::Emit(record);
 }
 
-// a failed join is never recoverable in-place. Detaching would let a
+// AUD-02: a failed join is never recoverable in-place. Detaching would let a
 // live worker access members after ~SessionWorkerImpl, so record the failure
 // and terminate deliberately instead of falling through to ~std::thread.
-// the process-wide terminate handler (src/app/crash_handler.cpp) turns
+// P4-03: the process-wide terminate handler (src/app/crash_handler.cpp) turns
 // this into the contract exit code 3 without a CRT dialog.
 void EmitWorkerJoinFailure(int code) noexcept {
     diag::Record record;
@@ -460,7 +460,7 @@ void EmitWorkerJoinFailure(int code) noexcept {
     diag::Emit(record);
 }
 
-// map a runtime failure to its end reason. Transport failures are
+// P1-09a-1: map a runtime failure to its end reason. Transport failures are
 // the only SSH errors that can occur after the session reached kRunning; the
 // start-phase SSH failures are mapped to kStartFailed by StartFailureReason.
 SessionEndReason FailureReason(SessionErrorCode code) noexcept {
@@ -478,6 +478,60 @@ SessionEndReason FailureReason(SessionErrorCode code) noexcept {
 
 }  // namespace
 
+static bool CopyConnectionFields(const ssh::SshSessionConfig& src,
+                                 ssh::SshSessionConfig* dst) noexcept {
+    if (dst == nullptr) {
+        return false;
+    }
+    try {
+        ssh::SshSessionConfig copied;
+        copied.endpoint.host = src.endpoint.host;
+        copied.endpoint.port = src.endpoint.port;
+        copied.endpoint.user = src.endpoint.user;
+        copied.endpoint.connect_timeout_ms = src.endpoint.connect_timeout_ms;
+        copied.endpoint.keepalive = src.endpoint.keepalive;
+        copied.endpoint.proxy_chain.proxies.reserve(
+            src.endpoint.proxy_chain.proxies.size());
+        for (const ssh::SshProxyConfig& proxy :
+             src.endpoint.proxy_chain.proxies) {
+            copied.endpoint.proxy_chain.proxies.push_back(proxy);
+        }
+        copied.terminal = src.terminal;
+        copied.auth.method = src.auth.method;
+        copied.auth.password = src.auth.password;
+        copied.auth.private_key_path = src.auth.private_key_path;
+        copied.auth.public_key_path = src.auth.public_key_path;
+        copied.auth.passphrase = src.auth.passphrase;
+        copied.jumps.reserve(src.jumps.size());
+        for (const ssh::SshJumpHopConfig& jump : src.jumps) {
+            ssh::SshJumpHopConfig hop;
+            hop.endpoint.host = jump.endpoint.host;
+            hop.endpoint.port = jump.endpoint.port;
+            hop.endpoint.user = jump.endpoint.user;
+            hop.endpoint.connect_timeout_ms = jump.endpoint.connect_timeout_ms;
+            hop.endpoint.keepalive = jump.endpoint.keepalive;
+            hop.endpoint.proxy_chain.proxies.reserve(
+                jump.endpoint.proxy_chain.proxies.size());
+            for (const ssh::SshProxyConfig& proxy :
+                 jump.endpoint.proxy_chain.proxies) {
+                hop.endpoint.proxy_chain.proxies.push_back(proxy);
+            }
+            hop.auth.method = jump.auth.method;
+            hop.auth.password = jump.auth.password;
+            hop.auth.private_key_path = jump.auth.private_key_path;
+            hop.auth.public_key_path = jump.auth.public_key_path;
+            hop.auth.passphrase = jump.auth.passphrase;
+            copied.jumps.push_back(std::move(hop));
+        }
+        *dst = std::move(copied);
+        return true;
+    } catch (...) {
+        dst->ClearSecrets();
+        *dst = ssh::SshSessionConfig{};
+        return false;
+    }
+}
+
 class SessionWorkerImpl final : public SessionWorker {
 public:
     SessionWorkerImpl(ssh::SshSessionConfig config,
@@ -487,13 +541,17 @@ public:
         : config_(std::move(config)),
           ssh_factory_(std::move(ssh_session_factory)),
           observer_(observer),
-          test_hooks_(test_hooks) {}
+          test_hooks_(test_hooks) {
+        // The retained copy tracks whether reconnect credentials are still
+        // available; Finish/ClearAuthSecrets wipes only its secret fields.
+        (void)CopyConnectionFields(config_, &retained_connection_);
+    }
 
     ~SessionWorkerImpl() override {
         RequestStop();
         JoinThread();
         ResetJumpPathObjects();
-        // cover workers that never reached Initialize, where the
+        // F-13: cover workers that never reached Initialize(), where the
         // normal authentication/Finish paths never had a chance to clear the
         // password or passphrase copied into config_.
         ClearAuthSecrets();
@@ -1537,7 +1595,7 @@ private:
         if (!thread_.joinable()) {
             return;
         }
-        // destroying the worker on its own thread would make join
+        // AUD-02: destroying the worker on its own thread would make join()
         // fail with resource_deadlock_would_occur. Catch that invariant in
         // Debug before attempting the join.
         assert(std::this_thread::get_id() != thread_.get_id());
@@ -1673,8 +1731,23 @@ private:
     }
 
     void ClearAuthSecrets() noexcept {
+        {
+            std::lock_guard<std::mutex> lock(connection_copy_mutex_);
+            retained_connection_.ClearSecrets();
+        }
         config_.ClearSecrets();
         MarkAuthCleared();
+    }
+
+    bool CopyConnectionConfig(ssh::SshSessionConfig* out) const noexcept override {
+        if (out == nullptr) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(connection_copy_mutex_);
+        if (retained_connection_.endpoint.host.empty()) {
+            return false;
+        }
+        return CopyConnectionFields(retained_connection_, out);
     }
 
     bool BridgeFailure(SessionError* failure) const {
@@ -1751,7 +1824,7 @@ private:
     }
 
     void CloseJumpPath() noexcept {
-        // and lifetime order: release the target/session first
+        // ADR-013 and RC-04-2 lifetime order: release the target/session first
         // (caller), then for each jump from last to first stop the bridge that
         // carries downstream traffic before closing the jump tunnel it borrows.
         for (std::size_t i = jump_bridges_.size(); i-- > 0;) {
@@ -1800,7 +1873,7 @@ private:
             // A rebuilt model has a new line-id generation. In-flight search and
             // reveal results belong to the old model and must not be applied.
             cleared = ClearViewRequestsLocked(&notify_search);
-            // leave pending_read/copy alone. A copy request is local
+            // P2-07c-2: leave pending_read/copy alone. A copy request is local
             // model work and remains valid while the transport is reconnecting.
         }
         cv_.notify_all();
@@ -2085,14 +2158,14 @@ private:
             unsupported.source = ssh::SshErrorSource::kConfig;
             unsupported.code = ERROR_INVALID_PARAMETER;
             unsupported.detail =
-                L"connection chain exceeds hop limits";
+                L"connection chain exceeds RC-04 hop limits";
             *error = SshSessionError(SessionErrorCode::kSshFailure,
                                      L"SSH configuration unsupported",
                                      unsupported);
             return InitResult::kFailed;
         }
 
-        // check stop_requested_ and re-arm connect_cancel_ under the
+        // AUD-90: check stop_requested_ and re-arm connect_cancel_ under the
         // same mutex that RequestStop() uses to set both. Otherwise a stop
         // arriving between an unlocked check and the store would be undone.
         {
@@ -2102,7 +2175,7 @@ private:
             }
             connect_cancel_.store(false, std::memory_order_relaxed);
         }
-        // every jump endpoint shares the worker cancel flag so a stop
+        // RC-04-3: every jump endpoint shares the worker cancel flag so a stop
         // during jump dial/handshake cancels the current and pending nodes.
         for (ssh::SshJumpHopConfig& jump : config_.jumps) {
             jump.endpoint.connect_cancel = &connect_cancel_;
@@ -2281,7 +2354,7 @@ private:
                                          L"SSH jump connect failed", ssh_error);
                 return InitResult::kFailed;
             }
-            // jump credentials stay in the worker-owned config so a
+            // P2-07c-1: jump credentials stay in the worker-owned config so a
             // later reconnect can reopen the same jump hosts. Finish clears
             // them.
             if (StopRequested()) {
@@ -2421,7 +2494,7 @@ private:
             }
             return InitResult::kFailed;
         }
-        // credentials remain available for an in-place reconnect.
+        // P2-07c-1: credentials remain available for an in-place reconnect.
         // The worker-owned config is cleared only on Finish (stop/close).
         if (StopRequested()) {
             return InitResult::kStopped;
@@ -2717,7 +2790,7 @@ private:
 
         terminal::TerminalError terminal_error;
         const auto fail_model_resize = [&]() {
-            // a local ScreenModel resize failure leaves the worker on the
+            // F-06: a local ScreenModel resize failure leaves the worker on the
             // old grid. Continuing would let the UI keep a new grid/gate while
             // every subsequent old-size frame is rejected. End the session
             // explicitly instead; the UI surfaces kTerminalFailed rather than
@@ -2740,7 +2813,7 @@ private:
         if (!model_->Resize(rows, columns, &terminal_error)) {
             return fail_model_resize();
         }
-        // the worker-owned config follows the live grid so a rebuild
+        // P2-07c-1: the worker-owned config follows the live grid so a rebuild
         // opens the remote pty at the size the user is actually viewing.
         config_.terminal.columns = columns;
         config_.terminal.rows = rows;
@@ -4096,7 +4169,7 @@ private:
 
     void RunLoop(SessionState* final_state, SessionError* final_error,
                  SessionEndReason* end_reason) {
-        // Contract rule 1: a concurrent user stop wins over any I/O failure
+        // Contract D1 rule 1: a concurrent user stop wins over any I/O failure
         // observed on the way out, so a close is never reported as a fault.
         const auto fail_end = [&]() {
             if (StopRequested()) {
@@ -4108,7 +4181,7 @@ private:
                 *end_reason = FailureReason(final_error->code);
             }
         };
-        // Runtime SSH failures after kRunning enter the backoff path.
+        // Runtime SSH failures after kRunning enter the P2-07c-2 backoff path.
         // Local terminal/allocation failures stay on the original fail_end
         // path and never initiate a reconnect. Returns true only when the
         // worker recovered to kRunning and the caller should continue.
@@ -4141,7 +4214,7 @@ private:
             if (test_hooks_ != nullptr &&
                 test_hooks_->reconnect_requested.exchange(
                     false, std::memory_order_acq_rel)) {
-                // test seam: feed a synthetic transport loss through
+                // c-1/c-2 test seam: feed a synthetic transport loss through
                 // the same backoff state machine as a real Poll error.
                 SessionError loss;
                 loss.code = SessionErrorCode::kSshFailure;
@@ -4277,7 +4350,7 @@ private:
             const ssh::SshPollResult poll =
                 ssh_->Poll(kPollTimeoutMs, &ssh_error);
             if (!ssh_error.ok()) {
-                // a dead keepalive socket surfaces here as a libssh2
+                // P2-07b-2: a dead keepalive socket surfaces here as a libssh2
                 // poll/read I/O error. A normal idle timeout does not set
                 // ssh_error, so this path is transport loss, not remote close.
                 if (!UseBridgeFailure(final_error)) {
@@ -4472,6 +4545,8 @@ private:
     }
 
     ssh::SshSessionConfig config_;
+    ssh::SshSessionConfig retained_connection_;
+    mutable std::mutex connection_copy_mutex_;
     detail::SshSessionFactory ssh_factory_;
     std::unique_ptr<ssh::SshSession> ssh_;
     std::chrono::steady_clock::time_point last_health_probe_{};
@@ -4535,12 +4610,12 @@ private:
     SessionStatus status_;
     bool start_called_ = false;
     bool stop_requested_ = false;
-    // polled by the TCP dial so a close request can abort a pending
+    // P4-03b-2: polled by the TCP dial so a close request can abort a pending
     // connect instead of blocking the join until the connect budget expires.
     std::atomic<bool> connect_cancel_{false};
     bool manual_reconnect_requested_ = false;
     std::atomic<bool> repaint_pending_{false};
-    // presentation_active_ suppresses normal frame publication while
+    // P2-06b-1: presentation_active_ suppresses normal frame publication while
     // the worker keeps polling/parsing. presentation_full_pending_ requests one
     // forced, mailbox-replacing full frame when the tab becomes active again.
     bool presentation_active_ = true;

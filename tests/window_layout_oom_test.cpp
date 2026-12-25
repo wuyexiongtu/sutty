@@ -1,4 +1,4 @@
-// adjacent P2: a failed static-sample rebuild during WM_SIZE must not
+// SUT-29 adjacent P2: a failed static-sample rebuild during WM_SIZE must not
 // unwind through WindowProc. The window falls back to an invalid grid and
 // rebuilds successfully on the next layout pass.
 #include "app_window.h"

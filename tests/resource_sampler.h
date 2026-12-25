@@ -8,7 +8,7 @@
 
 namespace sutty::test {
 
-// shared, test-only process resource sampler. uses the same
+// P2-06a-2: shared, test-only process resource sampler. P2-06d uses the same
 // seam to compare one worker with eight live workers. K32GetProcessMemoryInfo
 // is resolved dynamically so this header does not add a PSAPI.dll import to
 // the PE-gated test executables.

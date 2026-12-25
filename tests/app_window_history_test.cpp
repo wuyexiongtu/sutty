@@ -4,6 +4,8 @@
 // guards (search/alt-screen/focus switch).
 
 #include "app_window.h"
+#include "commands.h"
+#include "shared_history.h"
 
 #include <windows.h>
 
@@ -518,7 +520,7 @@ bool InitFixture(Fixture* fixture, bool with_ime = false, int dpi = 96) {
     if (!fixture->window->Create(SW_HIDE)) {
         return false;
     }
-    // pin modifiers so direct history recall never depends on the
+    // FULL-02: pin modifiers so direct history recall never depends on the
     // host's physical Ctrl/Shift/Alt state.
     fixture->window->SetSessionModifiersForTesting(false, false);
     fixture->window->layout_for_testing();
@@ -689,16 +691,19 @@ bool TestRemoteLoadKeyboardAndGuards() {
                     true);
     const std::wstring selected =
         fixture.window->history_popup_matches_for_testing().at(1);
-    const std::size_t inputs_before_tab = fixture.fake->input_count();
-    SendKey(hwnd, VK_TAB);
+    const std::size_t inputs_before_right = fixture.fake->input_count();
+    const std::size_t keys_before_right = fixture.fake->key_count();
+    SendKey(hwnd, VK_RIGHT);
     PumpMessages(hwnd, 0);
-    ok &= CheckSize("tab.one_input", fixture.fake->input_count(),
-                    inputs_before_tab + 1);
-    ok &= CheckBool("tab.payload",
+    ok &= CheckSize("right.one_input", fixture.fake->input_count(),
+                    inputs_before_right + 1);
+    ok &= CheckBool("right.payload",
                     fixture.fake->last_input() ==
                         std::string(3, '\x7f') + AsciiUtf8(selected),
                     true);
-    ok &= CheckBool("tab.popup.hidden",
+    ok &= CheckSize("right.no_arrow_key", fixture.fake->key_count(),
+                    keys_before_right);
+    ok &= CheckBool("right.popup.hidden",
                     fixture.window->history_popup_visible_for_testing(), false);
 
     // Enter submits the replaced line through the normal input path and makes
@@ -797,19 +802,22 @@ bool TestTranslatedKeyGuards() {
     ok &= CheckBool("translated.tab.popup",
                     fixture.window->history_popup_visible_for_testing(), true);
 
-    const std::size_t before_tab = fixture.fake->input_count();
-    SendKeyTranslated(hwnd, VK_TAB);
-    ok &= CheckSize("translated.tab.inputs", fixture.fake->input_count(),
-                    before_tab + 1);
-    ok &= CheckBool("translated.tab.payload",
+    const std::size_t before_right = fixture.fake->input_count();
+    const std::size_t before_right_keys = fixture.fake->key_count();
+    SendKeyTranslated(hwnd, VK_RIGHT);
+    ok &= CheckSize("translated.right.inputs", fixture.fake->input_count(),
+                    before_right + 1);
+    ok &= CheckBool("translated.right.payload",
                     fixture.fake->last_input() ==
                         std::string(3, '\x7f') + "git status",
                     true);
-    ok &= CheckBool("translated.tab.hidden",
+    ok &= CheckSize("translated.right.no_arrow", fixture.fake->key_count(),
+                    before_right_keys);
+    ok &= CheckBool("translated.right.hidden",
                     fixture.window->history_popup_visible_for_testing(), false);
 
     // Tab replaced the tracked line; Ctrl+C clears the remote line, so the
-    // next popup session starts from a known-empty line.
+    // next popup session starts from a known-empty line (AUD-83).
     SendChar(hwnd, L'\x03');
     PumpMessages(hwnd, 0);
     SendText(hwnd, L"git");
@@ -854,15 +862,13 @@ bool TestHiddenLineEditTracking() {
         const char* name;
     };
     const KeyCase keys[] = {
-        {VK_UP, "up"},       {VK_DOWN, "down"},   {VK_LEFT, "left"},
-        {VK_RIGHT, "right"}, {VK_HOME, "home"},   {VK_END, "end"},
-        {VK_DELETE, "del"},  {VK_INSERT, "ins"},  {VK_PRIOR, "pgup"},
-        {VK_NEXT, "pgdn"},
+        {VK_UP, "up"},      {VK_DOWN, "down"}, {VK_INSERT, "ins"},
+        {VK_PRIOR, "pgup"}, {VK_NEXT, "pgdn"},
     };
     for (const KeyCase& key : keys) {
         const std::string prefix =
             std::string("hidden_edit.") + key.name;
-        // a key forwarded to the remote shell may move the cursor or
+        // AUD-83: a key forwarded to the remote shell may move the cursor or
         // replace the line out of band. The local prefix becomes unknown, so
         // later typing must neither popup nor be appended to a stale prefix.
         SendChar(hwnd, L'\x03');
@@ -924,9 +930,7 @@ bool TestPopupLineEditTracking() {
         const char* name;
     };
     const KeyCase keys[] = {
-        {VK_LEFT, "left"},   {VK_RIGHT, "right"}, {VK_HOME, "home"},
-        {VK_END, "end"},     {VK_DELETE, "del"},  {VK_INSERT, "ins"},
-        {VK_PRIOR, "pgup"},  {VK_NEXT, "pgdn"},
+        {VK_INSERT, "ins"}, {VK_PRIOR, "pgup"}, {VK_NEXT, "pgdn"},
     };
     for (const KeyCase& key : keys) {
         const std::string prefix = std::string("popup_edit.") + key.name;
@@ -952,7 +956,7 @@ bool TestPopupLineEditTracking() {
         ok &= CheckSize((prefix + ".key_no_payload").c_str(),
                         fixture.fake->input_count(), inputs_before_key);
 
-        // the forwarded key may have moved within a non-empty remote
+        // REV-01: the forwarded key may have moved within a non-empty remote
         // line. The next Up must pass through too instead of recalling local
         // history with zero erases and appending it to the remote line.
         const std::size_t inputs_before_up = fixture.fake->input_count();
@@ -966,6 +970,250 @@ bool TestPopupLineEditTracking() {
                         fixture.window->history_popup_visible_for_testing(),
                         false);
     }
+    return ok;
+}
+
+bool TestCursorLineEditTracking() {
+    bool ok = true;
+    Fixture fixture;
+    ok &= CheckBool("cursor_edit.init", InitFixture(&fixture), true);
+    if (!ok) {
+        return false;
+    }
+    HWND hwnd = fixture.window->hwnd();
+    fixture.fake->PublishHistory(MakeHistoryResult(
+        fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
+        "git status\necho ab\necho b\n"));
+    PumpMessages(hwnd, 50);
+    const sutty::SessionTab* pane =
+        fixture.window->session_object_for_testing();
+
+    // Cursor keys stay tracked while the popup is visible and keep it open.
+    struct CursorCase {
+        UINT vk;
+        const char* name;
+        std::size_t expected_cursor;
+    };
+    // RC-06-2: Right accepts the selected history command as a whole-line
+    // replacement, never forwards a Right arrow, and closes the popup.
+    {
+        SendChar(hwnd, L'\x03');
+        PumpMessages(hwnd, 0);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        const std::size_t keys_before = fixture.fake->key_count();
+        const std::size_t inputs_before = fixture.fake->input_count();
+        SendKeyTranslated(hwnd, VK_RIGHT);
+        ok &= CheckSize("cursor_key.right.no_key_forwarded",
+                        fixture.fake->key_count(), keys_before);
+        ok &= CheckSize("cursor_key.right.payload",
+                        fixture.fake->input_count(), inputs_before + 1);
+        ok &= CheckBool("cursor_key.right.payload_value",
+                        fixture.fake->last_input() ==
+                            std::string(3, '\x7f') + "git status",
+                        true);
+        ok &= CheckBool("cursor_key.right.line",
+                        pane->command_history.current_line() == L"git status",
+                        true);
+        ok &= CheckSize("cursor_key.right.cursor",
+                        pane->command_history.cursor_codepoint_index(), 10);
+        ok &= CheckBool("cursor_key.right.popup_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+    }
+    const CursorCase cursor_cases[] = {
+        {VK_LEFT, "left", 2},   {VK_HOME, "home", 0},
+        {VK_END, "end", 3},     {VK_DELETE, "del", 3},
+    };
+    for (const CursorCase& item : cursor_cases) {
+        const std::string prefix =
+            std::string("cursor_key.") + item.name;
+        SendChar(hwnd, L'\x03');
+        PumpMessages(hwnd, 0);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool((prefix + ".popup_visible").c_str(),
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        const std::size_t keys_before = fixture.fake->key_count();
+        const std::size_t inputs_before = fixture.fake->input_count();
+        SendKeyTranslated(hwnd, item.vk);
+        ok &= CheckSize((prefix + ".key_forwarded").c_str(),
+                        fixture.fake->key_count(), keys_before + 1);
+        ok &= CheckSize((prefix + ".no_payload").c_str(),
+                        fixture.fake->input_count(), inputs_before);
+        ok &= CheckBool((prefix + ".line_kept").c_str(),
+                        pane != nullptr &&
+                            pane->command_history.current_line() == L"git",
+                        true);
+        ok &= CheckSize((prefix + ".cursor").c_str(),
+                        pane->command_history.cursor_codepoint_index(),
+                        item.expected_cursor);
+        ok &= CheckBool((prefix + ".popup_kept").c_str(),
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+    }
+
+    // Middle insert/delete via window input updates the tracked line.
+    SendChar(hwnd, L'\x03');
+    PumpMessages(hwnd, 0);
+    SendText(hwnd, L"echo ab");
+    PumpMessages(hwnd, 0);
+    ok &= CheckSize("cursor_edit.typed.cursor",
+                    pane->command_history.cursor_codepoint_index(), 7);
+    SendKeyTranslated(hwnd, VK_LEFT);
+    SendChar(hwnd, L'\b');
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("cursor_edit.backspace_mid.line",
+                    pane->command_history.current_line() == L"echo b", true);
+    ok &= CheckSize("cursor_edit.backspace_mid.cursor",
+                    pane->command_history.cursor_codepoint_index(), 5);
+    ok &= CheckBool("cursor_edit.popup.updated",
+                    fixture.window->history_popup_visible_for_testing(), true);
+    const std::vector<std::wstring> matches =
+        fixture.window->history_popup_matches_for_testing();
+    ok &= CheckSize("cursor_edit.popup.count", matches.size(), 1);
+    ok &= CheckBool("cursor_edit.popup.match",
+                    !matches.empty() && matches[0] == L"echo b", true);
+
+    SendKeyTranslated(hwnd, VK_HOME);
+    ok &= CheckSize("cursor_edit.home",
+                    pane->command_history.cursor_codepoint_index(), 0);
+    ok &= CheckBool("cursor_edit.popup.kept_home",
+                    fixture.window->history_popup_visible_for_testing(), true);
+    SendText(hwnd, L"x");
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("cursor_edit.home.insert",
+                    pane->command_history.current_line() == L"xecho b", true);
+    ok &= CheckSize("cursor_edit.home.insert.cursor",
+                    pane->command_history.cursor_codepoint_index(), 1);
+
+    // Ctrl+E / Ctrl+B / Delete are tracked through AppendText control codes.
+    SendChar(hwnd, L'\x05');
+    PumpMessages(hwnd, 0);
+    ok &= CheckSize("cursor_edit.ctrl_e",
+                    pane->command_history.cursor_codepoint_index(), 7);
+    SendChar(hwnd, L'\x02');
+    PumpMessages(hwnd, 0);
+    ok &= CheckSize("cursor_edit.ctrl_b",
+                    pane->command_history.cursor_codepoint_index(), 6);
+    SendKeyTranslated(hwnd, VK_DELETE);
+    ok &= CheckBool("cursor_edit.delete.line",
+                    pane->command_history.current_line() == L"xecho ", true);
+    ok &= CheckSize("cursor_edit.delete.cursor",
+                    pane->command_history.cursor_codepoint_index(), 6);
+    SendChar(hwnd, L'\r');
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("cursor_edit.submit.recorded",
+                    pane->command_history.Query(L"xecho").size() == 1, true);
+
+    // Modified cursor keys are shell-specific (word/selection); fail closed.
+    SendChar(hwnd, L'\x03');
+    PumpMessages(hwnd, 0);
+    SendText(hwnd, L"git");
+    PumpMessages(hwnd, 0);
+    const std::size_t keys_before_modified = fixture.fake->key_count();
+    fixture.window->SetSessionModifiersForTesting(true, false);
+    SendKeyTranslated(hwnd, VK_LEFT);
+    fixture.window->ClearSessionModifiersForTesting();
+    ok &= CheckSize("cursor_mod.key_forwarded", fixture.fake->key_count(),
+                    keys_before_modified + 1);
+    ok &= CheckBool("cursor_mod.invalidated",
+                    pane->command_history.line_unknown(), true);
+
+    // History fill from a mid-line caret sends End before the DEL payload.
+    SendChar(hwnd, L'\x03');
+    PumpMessages(hwnd, 0);
+    SendText(hwnd, L"git");
+    PumpMessages(hwnd, 0);
+    SendKeyTranslated(hwnd, VK_HOME);
+    ok &= CheckSize("cursor_fill.home",
+                    pane->command_history.cursor_codepoint_index(), 0);
+    const std::size_t keys_before_fill = fixture.fake->key_count();
+    const std::size_t inputs_before_fill = fixture.fake->input_count();
+    SendKeyTranslated(hwnd, VK_RIGHT);
+    ok &= CheckSize("cursor_fill.end_key",
+                    fixture.fake->key_count(), keys_before_fill + 1);
+    ok &= CheckSize("cursor_fill.payload_count",
+                    fixture.fake->input_count(), inputs_before_fill + 1);
+    ok &= CheckBool("cursor_fill.payload",
+                    fixture.fake->last_input() ==
+                        std::string(3, '\x7f') + "git status",
+                    true);
+    ok &= CheckBool("cursor_fill.line",
+                    pane->command_history.current_line() == L"git status",
+                    true);
+    ok &= CheckSize("cursor_fill.cursor",
+                    pane->command_history.cursor_codepoint_index(), 10);
+    return ok;
+}
+
+bool TestClickCursorTracking() {
+    bool ok = true;
+    Fixture fixture;
+    ok &= CheckBool("click_cursor.init", InitFixture(&fixture), true);
+    if (!ok) {
+        return false;
+    }
+    HWND hwnd = fixture.window->hwnd();
+    const sutty::SessionTab* pane =
+        fixture.window->session_object_for_testing();
+    auto frame = MakeFrame(fixture.window->grid_columns(),
+                           fixture.window->grid_rows(), 2, false);
+    auto* mutable_frame =
+        std::const_pointer_cast<FrameSnapshot>(frame).get();
+    mutable_frame->screen.cursor.row = 0;
+    mutable_frame->screen.cursor.column = 3;
+    fixture.fake->PushFrame(std::move(frame));
+    PumpMessages(hwnd, 50);
+
+    const auto layout =
+        fixture.window->pane_grid_for_testing(101, 101);
+    const auto cell_x = [&](unsigned column) {
+        return static_cast<int>(layout.origin_x) +
+               static_cast<int>((column * 2u + 1u) * layout.cell_width / 2u);
+    };
+    const auto cell_y = [&](unsigned row) {
+        return static_cast<int>(layout.origin_y) +
+               static_cast<int>((row * 2u + 1u) * layout.cell_height / 2u);
+    };
+
+    SendText(hwnd, L"git");
+    PumpMessages(hwnd, 0);
+    ok &= CheckSize("click_cursor.typed",
+                    pane->command_history.cursor_codepoint_index(), 3);
+
+    // Click left from screen column 3 to column 1 -> two Left arrows, tracked
+    // cursor moves from 3 to 1 without invalidating the line.
+    const std::size_t keys_before_click = fixture.fake->key_count();
+    SendLeftClick(hwnd, cell_x(1), cell_y(0));
+    PumpMessages(hwnd, 0);
+    ok &= CheckSize("click_cursor.left_keys",
+                    fixture.fake->key_count(), keys_before_click + 2);
+    ok &= CheckBool("click_cursor.known",
+                    !pane->command_history.line_unknown(), true);
+    ok &= CheckSize("click_cursor.left_pos",
+                    pane->command_history.cursor_codepoint_index(), 1);
+    SendText(hwnd, L"X");
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("click_cursor.insert",
+                    pane->command_history.current_line() == L"gXit", true);
+    SendChar(hwnd, L'\r');
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("click_cursor.recorded",
+                    pane->command_history.Query(L"gXit").size() == 1, true);
+
+    // Overflow: screen cursor column 3 implies two Left keys, but the tracked
+    // line is empty. Reject the click, send no keys, and invalidate the line.
+    SendChar(hwnd, L'\x03');
+    PumpMessages(hwnd, 0);
+    const std::size_t keys_before_overflow = fixture.fake->key_count();
+    SendLeftClick(hwnd, cell_x(1), cell_y(0));
+    PumpMessages(hwnd, 0);
+    ok &= CheckSize("click_cursor.overflow_no_keys",
+                    fixture.fake->key_count(), keys_before_overflow);
+    ok &= CheckBool("click_cursor.overflow_unknown",
+                    pane->command_history.line_unknown(), true);
     return ok;
 }
 
@@ -1050,10 +1298,10 @@ bool TestMultilineTabFillRejected() {
                     !matches.empty() && matches[0] == L"echo one\necho two",
                     true);
 
-    const std::size_t before_tab = fixture.fake->input_count();
-    SendKeyTranslated(hwnd, VK_TAB);
-    ok &= CheckSize("multiline.tab_rejected", fixture.fake->input_count(),
-                    before_tab);
+    const std::size_t before_right = fixture.fake->input_count();
+    SendKeyTranslated(hwnd, VK_RIGHT);
+    ok &= CheckSize("multiline.right_rejected", fixture.fake->input_count(),
+                    before_right);
     ok &= CheckBool("multiline.popup_kept",
                     fixture.window->history_popup_visible_for_testing(), true);
     return ok;
@@ -1083,7 +1331,7 @@ bool TestEmptyLineRecall() {
                     keys_before_fallback + 2);
     ok &= CheckSize("empty.fallback.no_input", fixture.fake->input_count(),
                     inputs_before_fallback);
-    // The forwarded Up/Down may have recalled shell-side history:
+    // The forwarded Up/Down may have recalled shell-side history (AUD-83):
     // Ctrl+C returns to a known-empty line before local recall starts.
     SendChar(hwnd, L'\x03');
     PumpMessages(hwnd, 0);
@@ -1153,7 +1401,7 @@ bool TestEmptyLineRecall() {
                     keys_before_empty_down + 1);
     ok &= CheckSize("empty.down_on_empty.no_input",
                     fixture.fake->input_count(), inputs_before_empty_down);
-    // the forwarded Down may fill the remote line from the shell's
+    // AUD-83: the forwarded Down may fill the remote line from the shell's
     // own history, so the line is no longer known to be empty; Up falls back
     // to the shell until Ctrl+C resets the tracking state.
     SendKeyTranslated(hwnd, VK_UP);
@@ -1395,7 +1643,7 @@ bool TestCdPredictionFusionAndTabFill() {
         return false;
     }
     HWND hwnd = fixture.window->hwnd();
-    fixture.fake->SetCurrentDirectory("/home/demo");
+    fixture.fake->SetCurrentDirectory("/home/jm");
     fixture.fake->PublishHistory(MakeHistoryResult(
         fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
         "cd docs\ncd olddir\necho cd\ngit status\n"));
@@ -1407,7 +1655,7 @@ bool TestCdPredictionFusionAndTabFill() {
     const CdDirectoryQuery query = fixture.fake->last_cd_query();
     ok &= CheckBool("cd.query.root",
                     query.root == CdDirectoryQueryRoot::kCwd, true);
-    ok &= CheckBool("cd.query.dir", query.directory == "/home/demo", true);
+    ok &= CheckBool("cd.query.dir", query.directory == "/home/jm", true);
 
     std::vector<std::wstring> matches =
         fixture.window->history_popup_matches_for_testing();
@@ -1416,7 +1664,7 @@ bool TestCdPredictionFusionAndTabFill() {
     ok &= CheckBool(
         "cd.history_only.header",
         fixture.window->history_popup_header_for_testing() ==
-            L"历史命令 (3 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+            L"历史命令 (3 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
         true);
     ok &= CheckBool("cd.history_only.selected",
                     fixture.window->history_popup_selected_for_testing() == 0,
@@ -1433,7 +1681,7 @@ bool TestCdPredictionFusionAndTabFill() {
     ok &= CheckBool(
         "cd.fused.header",
         fixture.window->history_popup_header_for_testing() ==
-            L"命令建议 (5 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+            L"命令建议 (5 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
         true);
     // Late directory listing keeps the selected item identity ("echo cd"),
     // which moved from index 0 to index 3.
@@ -1459,20 +1707,26 @@ bool TestCdPredictionFusionAndTabFill() {
                     true);
 
     const std::size_t inputs_before = fixture.fake->input_count();
-    SendKeyTranslated(hwnd, VK_TAB);
+    SendKeyTranslated(hwnd, VK_RIGHT);
     PumpMessages(hwnd, 0);
-    ok &= CheckSize("cd.tab.inputs", fixture.fake->input_count(),
+    ok &= CheckSize("cd.right.inputs", fixture.fake->input_count(),
                     inputs_before + 1);
-    ok &= CheckBool("cd.tab.payload",
-                    fixture.fake->last_input() ==
-                        std::string(3, '\x7f') + "cd docs/",
-                    true);
-    ok &= CheckBool("cd.tab.no_enter",
+    ok &= CheckBool("cd.right.payload",
+                    fixture.fake->last_input() == "docs/", true);
+    ok &= CheckBool("cd.right.no_enter",
                     !fixture.fake->last_input().empty() &&
                         fixture.fake->last_input().back() != '\r',
                     true);
-    ok &= CheckBool("cd.tab.hidden",
+    ok &= CheckBool("cd.right.hidden",
                     fixture.window->history_popup_visible_for_testing(), false);
+    const sutty::SessionTab* pane =
+        fixture.window->session_object_for_testing();
+    ok &= CheckBool("cd.right.line",
+                    pane != nullptr &&
+                        pane->command_history.current_line() == L"cd docs/",
+                    true);
+    ok &= CheckSize("cd.right.cursor",
+                    pane->command_history.cursor_codepoint_index(), 8);
     return ok;
 }
 
@@ -1485,18 +1739,16 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
             fixture.fake->last_cd_request_id(), "-dash/\n"));
         PumpMessages(hwnd, 50);
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
         ok &= CheckBool("cd.quote.dash",
-                        fixture.fake->last_input() ==
-                            std::string(3, '\x7f') + "cd ./-dash/",
-                        true);
+                        fixture.fake->last_input() == "./-dash/", true);
     }
     {
         Fixture fixture;
@@ -1505,17 +1757,16 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
             fixture.fake->last_cd_request_id(), "quo'te/\n"));
         PumpMessages(hwnd, 50);
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
         ok &= CheckBool("cd.quote.single",
-                        fixture.fake->last_input() ==
-                            std::string(3, '\x7f') + "cd 'quo'\\''te'/",
+                        fixture.fake->last_input() == "'quo'\\''te'/",
                         true);
     }
     {
@@ -1525,19 +1776,18 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
             fixture.fake->last_cd_request_id(),
             WideUtf8(L"中文 目录/\n")));
         PumpMessages(hwnd, 50);
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
         ok &= CheckBool("cd.quote.utf8_space",
                         fixture.fake->last_input() ==
-                            std::string(3, '\x7f') +
-                                WideUtf8(L"cd '中文 目录'/"),
+                            WideUtf8(L"'中文 目录'/"),
                         true);
     }
     {
@@ -1547,7 +1797,7 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ~/");
         PumpMessages(hwnd, 0);
         const CdDirectoryQuery query = fixture.fake->last_cd_query();
@@ -1557,11 +1807,11 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
         fixture.fake->PublishCdDirectory(MakeCdResult(
             fixture.fake->last_cd_request_id(), WideUtf8(L"项目/\n")));
         PumpMessages(hwnd, 50);
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
         ok &= CheckBool("cd.home.fill",
                         fixture.fake->last_input() ==
-                            std::string(5, '\x7f') + WideUtf8(L"cd ~/项目/"),
+                            std::string(2, '\x7f') + WideUtf8(L"~/项目/"),
                         true);
     }
     {
@@ -1571,7 +1821,7 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         SendChar(hwnd, 0xd83d);
         SendChar(hwnd, 0xde00);
@@ -1585,11 +1835,11 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("cd.emoji.matches", matches,
                            {L"cd " + emoji_dir});
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
         const std::string expected_emoji =
-            std::string(4, '\x7f') + WideUtf8(L"cd " + emoji_dir + L"/");
-        ok &= CheckBool("cd.emoji.codepoint_erase",
+            std::string(1, '\x7f') + WideUtf8(emoji_dir + L"/");
+        ok &= CheckBool("cd.emoji.token_payload",
                         fixture.fake->last_input() == expected_emoji, true);
     }
     {
@@ -1599,7 +1849,7 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
@@ -1608,7 +1858,7 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
         const std::size_t inputs_before = fixture.fake->input_count();
         fixture.fake->FailNextInputQueueFull();
         fixture.window->FailNextInputRetryTimerForTesting();
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
         ok &= CheckSize("cd.queue.no_input", fixture.fake->input_count(),
                         inputs_before);
@@ -1618,6 +1868,14 @@ bool TestCdPredictionQuotingUtf8AndQueueFull() {
         const std::vector<std::wstring> matches =
             fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("cd.queue.matches", matches, {L"cd docs"});
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        ok &= CheckBool("cd.queue.line_kept",
+                        pane != nullptr &&
+                            pane->command_history.current_line() == L"cd ",
+                        true);
+        ok &= CheckSize("cd.queue.cursor_kept",
+                        pane->command_history.cursor_codepoint_index(), 3);
     }
     return ok;
 }
@@ -1631,7 +1889,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         ok &= CheckBool("cd.late.initially_hidden",
@@ -1648,7 +1906,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
         ok &= CheckBool(
             "cd.late.dir_header",
             fixture.window->history_popup_header_for_testing() ==
-                L"命令建议 (2 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+                L"命令建议 (2 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
             true);
 
         fixture.fake->PublishHistory(MakeHistoryResult(
@@ -1731,7 +1989,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
@@ -1755,7 +2013,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
@@ -1784,7 +2042,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
@@ -1803,7 +2061,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
         ok &= CheckBool(
             "cd.fail.header",
             fixture.window->history_popup_header_for_testing() ==
-                L"历史命令 (1 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+                L"历史命令 (1 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
             true);
     }
     {
@@ -1834,7 +2092,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         fixture.fake->PublishHistory(MakeHistoryResult(
             fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
             "cd -P docs\n"));
@@ -1848,7 +2106,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
             fixture.fake->last_cd_request_id();
         ok &= CheckBool("cd.syntax.header",
                         fixture.window->history_popup_header_for_testing() ==
-                            L"历史命令 (1 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+                            L"历史命令 (1 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
                         true);
         if (early_request != 0) {
             fixture.fake->PublishCdDirectory(
@@ -1858,7 +2116,7 @@ bool TestCdPredictionLateGuardsAndFallback() {
         ok &= CheckBool(
             "cd.syntax.late_header",
             fixture.window->history_popup_header_for_testing() ==
-                L"历史命令 (1 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+                L"历史命令 (1 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
             true);
         const std::vector<std::wstring> syntax_matches =
             fixture.window->history_popup_matches_for_testing();
@@ -1878,7 +2136,7 @@ bool TestReadOnlyPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cat ");
         PumpMessages(hwnd, 0);
         ok &= CheckSize("ro.cat.query", fixture.fake->cd_post_count(), 1);
@@ -1893,24 +2151,29 @@ bool TestReadOnlyPathPrediction() {
         ok &= CheckBool(
             "ro.cat.header",
             fixture.window->history_popup_header_for_testing() ==
-                L"命令建议 (3 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+                L"命令建议 (3 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
             true);
         const std::size_t inputs_before = fixture.fake->input_count();
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
-        ok &= CheckSize("ro.cat.tab.inputs", fixture.fake->input_count(),
+        ok &= CheckSize("ro.cat.right.inputs", fixture.fake->input_count(),
                         inputs_before + 1);
-        ok &= CheckBool("ro.cat.tab.payload",
-                        fixture.fake->last_input() ==
-                            std::string(4, '\x7f') + "cat README.md",
-                        true);
-        ok &= CheckBool("ro.cat.tab.no_enter",
+        ok &= CheckBool("ro.cat.right.payload",
+                        fixture.fake->last_input() == "README.md", true);
+        ok &= CheckBool("ro.cat.right.no_enter",
                         !fixture.fake->last_input().empty() &&
                             fixture.fake->last_input().back() != '\r',
                         true);
-        ok &= CheckBool("ro.cat.tab.hidden",
+        ok &= CheckBool("ro.cat.right.hidden",
                         fixture.window->history_popup_visible_for_testing(),
                         false);
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        ok &= CheckBool("ro.cat.right.line",
+                        pane != nullptr &&
+                            pane->command_history.current_line() ==
+                                L"cat README.md",
+                        true);
     }
     {
         Fixture fixture;
@@ -1919,7 +2182,7 @@ bool TestReadOnlyPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cat d");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
@@ -1927,11 +2190,11 @@ bool TestReadOnlyPathPrediction() {
         PumpMessages(hwnd, 50);
         matches = fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("ro.dir.matches", matches, {L"cat docs"});
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
-        ok &= CheckBool("ro.dir.tab.payload",
+        ok &= CheckBool("ro.dir.right.payload",
                         fixture.fake->last_input() ==
-                            std::string(5, '\x7f') + "cat docs/",
+                            std::string(1, '\x7f') + "docs/",
                         true);
     }
     {
@@ -1941,7 +2204,7 @@ bool TestReadOnlyPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"pushd ");
         PumpMessages(hwnd, 0);
         fixture.fake->PublishCdDirectory(MakeCdResult(
@@ -1949,11 +2212,10 @@ bool TestReadOnlyPathPrediction() {
         PumpMessages(hwnd, 50);
         matches = fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("ro.pushd.matches", matches, {L"pushd docs"});
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
-        ok &= CheckBool("ro.pushd.tab.payload",
-                        fixture.fake->last_input() ==
-                            std::string(6, '\x7f') + "pushd docs/",
+        ok &= CheckBool("ro.pushd.right.payload",
+                        fixture.fake->last_input() == "docs/",
                         true);
     }
     {
@@ -1963,7 +2225,7 @@ bool TestReadOnlyPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         fixture.fake->PublishHistory(MakeHistoryResult(
             fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
             "ls -l docs\n"));
@@ -1975,7 +2237,7 @@ bool TestReadOnlyPathPrediction() {
         ok &= CheckBool(
             "ro.fallback.header",
             fixture.window->history_popup_header_for_testing() ==
-                L"历史命令 (1 项)  ↑↓ 选择  Tab 填入  Esc 关闭",
+                L"历史命令 (1 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
             true);
     }
     {
@@ -1985,7 +2247,7 @@ bool TestReadOnlyPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         fixture.fake->PublishHistory(MakeHistoryResult(
             fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
             "cat README.md\ncat /x/other.txt\n"));
@@ -2014,7 +2276,7 @@ bool TestFileManagementPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cp ");
         PumpMessages(hwnd, 0);
         ok &= CheckSize("fm.cp.query", fixture.fake->cd_post_count(), 1);
@@ -2025,12 +2287,10 @@ bool TestFileManagementPathPrediction() {
         matches = fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("fm.cp.matches", matches,
                            {L"cp README.md", L"cp docs"});
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
-        ok &= CheckBool("fm.cp.tab.payload",
-                        fixture.fake->last_input() ==
-                            std::string(3, '\x7f') + "cp README.md",
-                        true);
+        ok &= CheckBool("fm.cp.right.payload",
+                        fixture.fake->last_input() == "README.md", true);
     }
     {
         Fixture fixture;
@@ -2039,7 +2299,7 @@ bool TestFileManagementPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"cp README.md d");
         PumpMessages(hwnd, 0);
         ok &= CheckSize("fm.dest.query", fixture.fake->cd_post_count(), 1);
@@ -2050,12 +2310,18 @@ bool TestFileManagementPathPrediction() {
         matches = fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("fm.dest.matches", matches,
                            {L"cp README.md docs"});
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
-        ok &= CheckBool("fm.dest.tab.payload",
+        ok &= CheckBool("fm.dest.right.payload",
                         fixture.fake->last_input() ==
-                            std::string(14, '\x7f') +
-                                "cp README.md docs/",
+                            std::string(1, '\x7f') + "docs/",
+                        true);
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        ok &= CheckBool("fm.dest.right.line",
+                        pane != nullptr &&
+                            pane->command_history.current_line() ==
+                                L"cp README.md docs/",
                         true);
     }
     {
@@ -2065,7 +2331,7 @@ bool TestFileManagementPathPrediction() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         SendText(hwnd, L"chmod 6");
         PumpMessages(hwnd, 0);
         ok &= CheckSize("fm.chmod.mode.noquery",
@@ -2079,21 +2345,19 @@ bool TestFileManagementPathPrediction() {
         matches = fixture.window->history_popup_matches_for_testing();
         ok &= CheckStrings("fm.chmod.matches", matches,
                            {L"chmod 644 bin", L"chmod 644 run.sh"});
-        SendKeyTranslated(hwnd, VK_TAB);
+        SendKeyTranslated(hwnd, VK_RIGHT);
         PumpMessages(hwnd, 0);
-        ok &= CheckBool("fm.chmod.tab.payload",
-                        fixture.fake->last_input() ==
-                            std::string(10, '\x7f') + "chmod 644 bin/",
-                        true);
+        ok &= CheckBool("fm.chmod.right.payload",
+                        fixture.fake->last_input() == "bin/", true);
     }
     return ok;
 }
 
 bool TestHistoryPathCacheInvalidation() {
     bool ok = true;
-    // clearing cd prediction state (here a popup-visible line-editing
-    // key cancels the popup) must explicitly drop the history path cache for
-    // that pane.
+    // REV-05: clearing cd prediction state (here a popup-visible untrackable
+    // line-editing key cancels the popup; RC-06-1 cursor keys no longer do)
+    // must explicitly drop the history path cache for that pane.
     {
         Fixture fixture;
         ok &= CheckBool("cache.clear_cd.init", InitFixture(&fixture), true);
@@ -2101,7 +2365,7 @@ bool TestHistoryPathCacheInvalidation() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         fixture.fake->PublishHistory(MakeHistoryResult(
             fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
             "cd docs\n"));
@@ -2111,7 +2375,7 @@ bool TestHistoryPathCacheInvalidation() {
         ok &= CheckBool(
             "cache.clear_cd.valid.before",
             fixture.window->history_path_cache_valid_for_testing(), true);
-        SendKey(hwnd, VK_LEFT);
+        SendKey(hwnd, VK_INSERT);
         PumpMessages(hwnd, 0);
         ok &= CheckBool(
             "cache.clear_cd.invalid",
@@ -2125,7 +2389,7 @@ bool TestHistoryPathCacheInvalidation() {
             return false;
         }
         HWND hwnd = fixture.window->hwnd();
-        fixture.fake->SetCurrentDirectory("/home/demo");
+        fixture.fake->SetCurrentDirectory("/home/jm");
         fixture.fake->PublishHistory(MakeHistoryResult(
             fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
             "cd docs\n"));
@@ -2140,6 +2404,52 @@ bool TestHistoryPathCacheInvalidation() {
         ok &= CheckBool(
             "cache.reconnect.invalid",
             fixture.window->history_path_cache_valid_for_testing(), false);
+    }
+    // CR25-02: after shared history changes, cd path candidates must place
+    // directories seen in shared history into the history group ahead of
+    // plain listed entries (not alphabetical "aaa" before "tools"), and the
+    // merged source must not be limited to RecentEntries' 64 items.
+    {
+        Fixture fixture;
+        ok &= CheckBool("cache.shared.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->SetCurrentDirectory("/home/jm");
+        sutty::app::SharedHistoryStore store;
+        sutty::SessionTab* pane = const_cast<sutty::SessionTab*>(
+            fixture.window->session_pane_for_testing(101));
+        if (pane == nullptr ||
+            !pane->command_history.SetSharedHistory(&store, L"u", L"h", 22)) {
+            return false;
+        }
+        // Oldest shared entry old_shared is 72nd newest (outside the
+        // 64-item RecentEntries window); tools is newest shared entry.
+        store.Record(L"u", L"h", 22, L"cd /opt/old_shared");
+        for (int i = 0; i < 70; ++i) {
+            store.Record(L"u", L"h", 22,
+                         L"cd /opt/shared_dir_" + std::to_wstring(i));
+        }
+        store.Record(L"u", L"h", 22, L"cd /opt/tools");
+        SendText(hwnd, L"cd ");
+        PumpMessages(hwnd, 50);
+        fixture.fake->PublishCdDirectory(MakeCdResult(
+            fixture.fake->last_cd_request_id(),
+            "aaa/\nold_shared/\ntools/\n"));
+        PumpMessages(hwnd, 50);
+        ok &= CheckBool(
+            "cache.shared.valid",
+            fixture.window->history_path_cache_valid_for_testing(), true);
+        const std::vector<std::wstring> matches =
+            fixture.window->history_popup_matches_for_testing();
+        if (CheckBool("cache.shared.items_ge3", matches.size() >= 3, true)) {
+            const std::vector<std::wstring> top3(matches.begin(),
+                                                 matches.begin() + 3);
+            ok &= CheckStrings("cache.shared.boosted_order", top3,
+                               {L"cd old_shared", L"cd tools", L"cd aaa"});
+        }
+        pane->command_history.ClearSharedHistory();
     }
     return ok;
 }
@@ -2272,7 +2582,7 @@ bool TestHistoryPopupMousePathClick() {
         return false;
     }
     HWND hwnd = fixture.window->hwnd();
-    fixture.fake->SetCurrentDirectory("/home/demo");
+    fixture.fake->SetCurrentDirectory("/home/jm");
     fixture.fake->PublishHistory(MakeHistoryResult(
         fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
         "cd docs\n"));
@@ -2297,11 +2607,16 @@ bool TestHistoryPopupMousePathClick() {
     ok &= CheckSize("mouse.path.one_input", fixture.fake->input_count(),
                     inputs_before + 1);
     ok &= CheckBool("mouse.path.payload",
-                    fixture.fake->last_input() ==
-                        std::string(3, '\x7f') + "cd docs/",
+                    fixture.fake->last_input() == "docs/",
                     true);
     ok &= CheckBool("mouse.path.hidden",
                     fixture.window->history_popup_visible_for_testing(), false);
+    const sutty::SessionTab* pane =
+        fixture.window->session_object_for_testing();
+    ok &= CheckBool("mouse.path.line",
+                    pane != nullptr &&
+                        pane->command_history.current_line() == L"cd docs/",
+                    true);
     return ok;
 }
 
@@ -2532,6 +2847,562 @@ bool TestHistoryPopupMouseOutsideClick() {
 
 }  // namespace
 
+bool TestRc062PopupSemantics() {
+    bool ok = true;
+
+    // Tab is forwarded to the remote shell's native completion and the local
+    // line becomes unknown; it never fills a candidate.
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.tab.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->PublishHistory(MakeHistoryResult(
+            fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
+            "git status\n"));
+        PumpMessages(hwnd, 50);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.tab.popup",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        const std::size_t inputs_before = fixture.fake->input_count();
+        const std::size_t keys_before = fixture.fake->key_count();
+        SendKeyTranslated(hwnd, VK_TAB);
+        ok &= CheckSize("rc062.tab.one_tab_input",
+                        fixture.fake->input_count(), inputs_before + 1);
+        ok &= CheckBool("rc062.tab.payload",
+                        fixture.fake->last_input() == "\t", true);
+        ok &= CheckSize("rc062.tab.no_key", fixture.fake->key_count(),
+                        keys_before);
+        ok &= CheckBool("rc062.tab.popup_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        ok &= CheckBool("rc062.tab.line_unknown",
+                        pane != nullptr && pane->command_history.line_unknown(),
+                        true);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.tab.typing_stays_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        const std::size_t inputs_before_manual = fixture.fake->input_count();
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditShowSuggestions),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.tab.manual_unknown_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        ok &= CheckSize("rc062.tab.manual_unknown_no_input",
+                        fixture.fake->input_count(), inputs_before_manual);
+        ok &= CheckBool(
+            "rc062.tab.manual_unknown_status",
+            fixture.window->status_text_for_testing().find(
+                L"命令建议不可用：当前命令行未知") != std::wstring::npos,
+            true);
+        SendChar(hwnd, L'\x03');
+        PumpMessages(hwnd, 0);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.tab.reopen_after_reset",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+    }
+
+    // Mid-token path replacement: Backspaces for text left of the caret,
+    // Delete sequences for text right of it, then the formatted replacement.
+    // Queue failure leaves the model and popup untouched; success preserves
+    // trailing arguments and closes the popup.
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.mid.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->SetCurrentDirectory("/home/jm");
+        SendText(hwnd, L"cp docs extra");
+        PumpMessages(hwnd, 0);
+        fixture.fake->PublishCdDirectory(MakeCdResult(
+            fixture.fake->last_cd_request_id(), "docs/\n"));
+        PumpMessages(hwnd, 50);
+        ok &= CheckBool("rc062.mid.initially_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        for (int i = 0; i < 8; ++i) {
+            SendKeyTranslated(hwnd, VK_LEFT);
+        }
+        ok &= CheckSize("rc062.mid.cursor",
+                        pane->command_history.cursor_codepoint_index(), 5);
+        ok &= CheckBool("rc062.mid.popup",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        std::vector<std::wstring> matches =
+            fixture.window->history_popup_matches_for_testing();
+        ok &= CheckStrings("rc062.mid.matches", matches, {L"cp docs"});
+        ok &= CheckBool(
+            "rc062.mid.header",
+            fixture.window->history_popup_header_for_testing() ==
+                L"命令建议 (1 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
+            true);
+
+        // Queue full: no input, no model change, popup stays open.
+        const std::size_t inputs_before_fail = fixture.fake->input_count();
+        fixture.fake->FailNextInputQueueFull();
+        fixture.window->FailNextInputRetryTimerForTesting();
+        SendKeyTranslated(hwnd, VK_RIGHT);
+        PumpMessages(hwnd, 0);
+        ok &= CheckSize("rc062.mid.queue.no_input",
+                        fixture.fake->input_count(), inputs_before_fail);
+        ok &= CheckBool(
+            "rc062.mid.queue.line_kept",
+            pane->command_history.current_line() == L"cp docs extra", true);
+        ok &= CheckSize("rc062.mid.queue.cursor_kept",
+                        pane->command_history.cursor_codepoint_index(), 5);
+        ok &= CheckBool("rc062.mid.queue.popup_kept",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        matches = fixture.window->history_popup_matches_for_testing();
+        ok &= CheckStrings("rc062.mid.queue.matches", matches, {L"cp docs"});
+
+        }
+
+    // Successful mid-token acceptance: 2 Backspaces + 2 Delete keys + "docs/".
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.mid_ok.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->SetCurrentDirectory("/home/jm");
+        SendText(hwnd, L"cp docs extra");
+        PumpMessages(hwnd, 0);
+        fixture.fake->PublishCdDirectory(MakeCdResult(
+            fixture.fake->last_cd_request_id(), "docs/\n"));
+        PumpMessages(hwnd, 50);
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        for (int i = 0; i < 8; ++i) {
+            SendKeyTranslated(hwnd, VK_LEFT);
+        }
+        ok &= CheckBool("rc062.mid_ok.popup",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        const std::size_t keys_before_accept = fixture.fake->key_count();
+        const std::size_t inputs_before_accept = fixture.fake->input_count();
+        SendKeyTranslated(hwnd, VK_RIGHT);
+        PumpMessages(hwnd, 0);
+        ok &= CheckSize("rc062.mid.right.no_key",
+                        fixture.fake->key_count(), keys_before_accept);
+        ok &= CheckSize("rc062.mid.right.one_input",
+                        fixture.fake->input_count(), inputs_before_accept + 1);
+        std::string expected;
+        expected.append(2, '\x7f');
+        expected.append("\x1b[3~", 4);
+        expected.append("\x1b[3~", 4);
+        expected += "docs/";
+        ok &= CheckBool("rc062.mid.right.payload",
+                        fixture.fake->last_input() == expected, true);
+        ok &= CheckBool("rc062.mid.right.line",
+                        pane->command_history.current_line() ==
+                            L"cp docs/ extra",
+                        true);
+        ok &= CheckSize("rc062.mid.right.cursor",
+                        pane->command_history.cursor_codepoint_index(), 8);
+        ok &= CheckBool("rc062.mid.right.popup_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        SendChar(hwnd, L'\r');
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.mid.enter.payload",
+                        fixture.fake->last_input() == "\r", true);
+        ok &= CheckBool(
+            "rc062.mid.enter.recorded",
+            pane->command_history.Query(L"cp docs/ extra").size() == 1, true);
+    }
+
+    // Enter always submits the typed line instead of accepting a candidate.
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.enter.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->PublishHistory(MakeHistoryResult(
+            fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
+            "git status\n"));
+        PumpMessages(hwnd, 50);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.enter.popup",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        const std::size_t inputs_before = fixture.fake->input_count();
+        SendKeyTranslated(hwnd, VK_RETURN);
+        ok &= CheckSize("rc062.enter.one_input",
+                        fixture.fake->input_count(), inputs_before + 1);
+        ok &= CheckBool("rc062.enter.raw_cr",
+                        fixture.fake->last_input() == "\r", true);
+        ok &= CheckBool("rc062.enter.popup_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        ok &= CheckBool("rc062.enter.line_cleared",
+                        pane->command_history.current_line().empty(), true);
+        ok &= CheckBool("rc062.enter.recorded_typed",
+                        pane->command_history.Query(L"git").size() == 2, true);
+    }
+
+    // F1-F24 hide the popup, bypass the application accelerator, and are
+    // forwarded as terminal keys.
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.fkey.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->PublishHistory(MakeHistoryResult(
+            fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
+            "git status\n"));
+        PumpMessages(hwnd, 50);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.fkey.popup",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        MSG message{};
+        message.hwnd = hwnd;
+        message.message = WM_KEYDOWN;
+        message.wParam = VK_F1;
+        message.lParam = 1;
+        ok &= CheckBool("rc062.fkey.accelerator_bypassed",
+                        !fixture.window->TranslateAcceleratorForTesting(
+                            &message),
+                        true);
+        const std::size_t keys_before = fixture.fake->key_count();
+        const std::size_t inputs_before = fixture.fake->input_count();
+        SendKey(hwnd, VK_F1);
+        PumpMessages(hwnd, 0);
+        ok &= CheckSize("rc062.fkey.forwarded", fixture.fake->key_count(),
+                        keys_before + 1);
+        ok &= CheckSize("rc062.fkey.no_input", fixture.fake->input_count(),
+                        inputs_before);
+        ok &= CheckBool("rc062.fkey.popup_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        const sutty::SessionTab* pane =
+            fixture.window->session_object_for_testing();
+        ok &= CheckBool("rc062.fkey.line_kept",
+                        pane->command_history.current_line() == L"git", true);
+    }
+
+    // Runtime auto-show toggle, manual-show session, and empty-line guard.
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.menu.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->PublishHistory(MakeHistoryResult(
+            fixture.fake->last_history_request(), RemoteHistoryShell::kBash,
+            "git status\n"));
+        PumpMessages(hwnd, 50);
+        ok &= CheckBool("rc062.menu.default_on",
+                        fixture.window->history_popup_auto_show_for_testing(),
+                        true);
+        HMENU edit_menu = GetMenu(hwnd) != nullptr
+                              ? GetSubMenu(GetMenu(hwnd), 1)
+                              : nullptr;
+        ok &= CheckBool("rc062.menu.edit_menu", edit_menu != nullptr, true);
+        if (edit_menu != nullptr) {
+            const DWORD initial_state = GetMenuState(
+                edit_menu,
+                static_cast<UINT>(sutty::CommandId::kEditToggleAutoSuggest),
+                MF_BYCOMMAND);
+            ok &= CheckBool("rc062.menu.initial_checked",
+                            (initial_state & MF_CHECKED) != 0, true);
+        }
+
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.popup_on",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditToggleAutoSuggest),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.auto_off",
+                        fixture.window->history_popup_auto_show_for_testing(),
+                        false);
+        ok &= CheckBool("rc062.menu.off_hides_now",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        if (edit_menu != nullptr) {
+            const DWORD off_state = GetMenuState(
+                edit_menu,
+                static_cast<UINT>(sutty::CommandId::kEditToggleAutoSuggest),
+                MF_BYCOMMAND);
+            ok &= CheckBool("rc062.menu.off_unchecked",
+                            (off_state & MF_CHECKED) == 0, true);
+        }
+        SendText(hwnd, L" sta");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.auto_off_stays_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+
+        // Manual show works while auto-show is off and survives further
+        // edits to the same query.
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditShowSuggestions),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.manual_shown",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        ok &= CheckBool("rc062.menu.manual_keeps_auto_off",
+                        fixture.window->history_popup_auto_show_for_testing(),
+                        false);
+        SendText(hwnd, L"t");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.manual_survives_edit",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        SendKeyTranslated(hwnd, VK_ESCAPE);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.manual_esc_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        SendText(hwnd, L"u");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.manual_esc_clears_session",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+
+        // Reopening auto restores the normal automatic behavior.
+        SendChar(hwnd, L'\x03');
+        PumpMessages(hwnd, 0);
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditToggleAutoSuggest),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.auto_on",
+                        fixture.window->history_popup_auto_show_for_testing(),
+                        true);
+        SendText(hwnd, L"git");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.auto_on_reopens",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+
+        // Losing focus ends the manual session; typing after re-focus does not
+        // resurrect it while auto-show remains off.
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditToggleAutoSuggest),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.auto_off_again",
+                        fixture.window->history_popup_auto_show_for_testing(),
+                        false);
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditShowSuggestions),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.manual_before_blur",
+                        fixture.window->history_popup_visible_for_testing(),
+                        true);
+        SendMessageW(hwnd, WM_KILLFOCUS, 0, 0);
+        ok &= CheckBool("rc062.menu.blur_hides_manual",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        SendText(hwnd, L"x");
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.blur_clears_session",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+
+        // Manual show on an empty line is a guarded no-op with a status hint.
+        SendChar(hwnd, L'\x03');
+        PumpMessages(hwnd, 0);
+        const std::size_t inputs_before_empty = fixture.fake->input_count();
+        SendMessageW(
+            hwnd, WM_COMMAND,
+            MAKEWPARAM(
+                static_cast<WORD>(sutty::CommandId::kEditShowSuggestions),
+                0),
+            0);
+        PumpMessages(hwnd, 0);
+        ok &= CheckBool("rc062.menu.empty_hidden",
+                        fixture.window->history_popup_visible_for_testing(),
+                        false);
+        ok &= CheckSize("rc062.menu.empty_no_input",
+                        fixture.fake->input_count(), inputs_before_empty);
+        ok &= CheckBool(
+            "rc062.menu.empty_status",
+            fixture.window->status_text_for_testing().find(
+                L"命令建议不可用：当前命令行为空") != std::wstring::npos,
+            true);
+    }
+
+    // Hidden entries are only listed when the typed basename starts with '.'.
+    {
+        Fixture fixture;
+        ok &= CheckBool("rc062.hidden.init", InitFixture(&fixture), true);
+        if (!ok) {
+            return false;
+        }
+        HWND hwnd = fixture.window->hwnd();
+        fixture.fake->SetCurrentDirectory("/home/jm");
+        SendText(hwnd, L"cat ");
+        PumpMessages(hwnd, 0);
+        fixture.fake->PublishCdDirectory(MakeCdResult(
+            fixture.fake->last_cd_request_id(), ".git/\n.hidden\nvisible.md\n"));
+        PumpMessages(hwnd, 50);
+        std::vector<std::wstring> matches =
+            fixture.window->history_popup_matches_for_testing();
+        ok &= CheckStrings("rc062.hidden.plain", matches,
+                           {L"cat visible.md"});
+        SendChar(hwnd, L'\x03');
+        PumpMessages(hwnd, 0);
+        SendText(hwnd, L"cat .");
+        PumpMessages(hwnd, 0);
+        fixture.fake->PublishCdDirectory(MakeCdResult(
+            fixture.fake->last_cd_request_id(), ".git/\n.hidden\nvisible.md\n"));
+        PumpMessages(hwnd, 50);
+        matches = fixture.window->history_popup_matches_for_testing();
+        ok &= CheckStrings("rc062.hidden.dot", matches,
+                           {L"cat .git", L"cat .hidden"});
+    }
+    return ok;
+}
+
+bool TestRc063SharedHistory() {
+    bool ok = true;
+    Fixture fixture;
+    ok &= CheckBool("rc063.init", InitFixture(&fixture), true);
+    if (!ok) {
+        return false;
+    }
+    HWND hwnd = fixture.window->hwnd();
+    fixture.window->set_active_tab_connection_for_testing(L"alice",
+                                                          L"Host.Example", 22);
+    fixture.fake->PublishHistory(MakeHistoryResult(
+        fixture.fake->last_history_request(), RemoteHistoryShell::kBash, ""));
+    PumpMessages(hwnd, 50);
+
+    SendText(hwnd, L"echo shared");
+    SendChar(hwnd, L'\r');
+    PumpMessages(hwnd, 0);
+    const sutty::SessionTab* primary =
+        fixture.window->session_object_for_testing();
+    ok &= CheckBool("rc063.primary.recorded",
+                    primary != nullptr &&
+                        primary->command_history.Query(L"echo").size() == 1,
+                    true);
+    ok &= CheckBool("rc063.primary.popup.hidden",
+                    fixture.window->history_popup_visible_for_testing(), false);
+
+    const std::uint32_t tab_id = fixture.window->active_tab_id_for_testing();
+    sutty::SessionTab* extra = fixture.window->SplitPaneForTesting(
+        tab_id, 9501, sutty::SplitDirection::kRight, false);
+    ok &= CheckBool("rc063.split.created", extra != nullptr, true);
+    if (extra == nullptr) {
+        return false;
+    }
+    ok &= CheckBool(
+        "rc063.split.primary_focus",
+        fixture.window->active_focused_pane_id_for_testing() == 101, true);
+    // Same user/host (case-insensitive)/port target shares history even
+    // without a second network connection.
+    fixture.window->set_pane_identity_for_testing(9501, L"extra", L"alice",
+                                                  L"host.example", 22);
+    ok &= CheckStrings("rc063.primary.to.extra", extra->command_history.Query(L"echo"),
+                       {L"echo shared"});
+
+    extra->command_history.Record(L"echo from-extra");
+    ok &= CheckStrings("rc063.shared.to.primary",
+                       primary->command_history.Query(L"echo"),
+                       {L"echo shared", L"echo from-extra"});
+
+    // Typing in the focused primary pane merges local -> shared -> remote;
+    // the extra pane's record appears in the popup without any remote query.
+    SendText(hwnd, L"echo");
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("rc063.popup.visible",
+                    fixture.window->history_popup_visible_for_testing(), true);
+    ok &= CheckStrings("rc063.popup.matches",
+                       fixture.window->history_popup_matches_for_testing(),
+                       {L"echo shared", L"echo from-extra"});
+    ok &= CheckBool(
+        "rc063.popup.header",
+        fixture.window->history_popup_header_for_testing() ==
+            L"历史命令 (2 项)  ↑↓ 选择  → 填入  Enter 提交  Esc 关闭",
+        true);
+
+    // Same host with a different port is a different target and must stay
+    // isolated; rebinding the extra pane switches it to the new target.
+    fixture.window->set_pane_identity_for_testing(9501, L"other", L"alice",
+                                                  L"host.example", 2222);
+    extra->command_history.Record(L"echo isolated");
+    ok &= CheckStrings("rc063.iso.primary", primary->command_history.Query(L"isolated"),
+                       {});
+    ok &= CheckStrings("rc063.iso.extra", extra->command_history.Query(L"isolated"),
+                       {L"echo isolated"});
+
+    // A line marked unknown by Tab forwards input but never records locally or
+    // into shared history.
+    SendKeyTranslated(hwnd, VK_TAB);
+    PumpMessages(hwnd, 0);
+    SendText(hwnd, L"ghost shared");
+    SendChar(hwnd, L'\r');
+    PumpMessages(hwnd, 0);
+    ok &= CheckBool("rc063.unknown.local",
+                    primary->command_history.Query(L"ghost").empty(), true);
+    fixture.window->set_pane_identity_for_testing(9501, L"extra", L"alice",
+                                                  L"host.example", 22);
+    ok &= CheckBool("rc063.unknown.shared",
+                    extra->command_history.Query(L"ghost").empty(), true);
+    // The shared target entries from before the unknown submit remain (the
+    // extra pane still has its own local "echo isolated" first).
+    ok &= CheckStrings("rc063.unknown.keeps_shared",
+                       extra->command_history.Query(L"echo"),
+                       {L"echo isolated", L"echo from-extra",
+                        L"echo shared"});
+    return ok;
+}
+
 int main() {
     SetProcessDPIAware();
     const bool remote = TestRemoteLoadKeyboardAndGuards();
@@ -2540,6 +3411,8 @@ int main() {
     const bool translated = TestTranslatedKeyGuards();
     const bool hidden_edit = TestHiddenLineEditTracking();
     const bool popup_edit = TestPopupLineEditTracking();
+    const bool cursor_edit = TestCursorLineEditTracking();
+    const bool click_cursor = TestClickCursorTracking();
     const bool alt_iso = TestAltScreenHistoryIsolation();
     const bool multiline = TestMultilineTabFillRejected();
     const bool multiline_recall = TestMultilineDirectRecallSkipped();
@@ -2555,25 +3428,32 @@ int main() {
     const bool mouse_wheel = TestHistoryPopupMouseWheel();
     const bool mouse_dpi120 = TestHistoryPopupMouseAt120Dpi();
     const bool mouse_outside = TestHistoryPopupMouseOutsideClick();
+    const bool rc062 = TestRc062PopupSemantics();
+    const bool rc063 = TestRc063SharedHistory();
     const bool passed = remote && alt && reconnect && translated &&
-                        hidden_edit && popup_edit && alt_iso && multiline &&
+                        hidden_edit && popup_edit && cursor_edit &&
+                        click_cursor && alt_iso && multiline &&
                         multiline_recall && empty_recall && cd_fusion &&
                         cd_quoting && cd_guards && ro_path && fm_path &&
                         cache_invalidation && mouse_click && mouse_path &&
-                        mouse_wheel && mouse_dpi120 && mouse_outside;
+                        mouse_wheel && mouse_dpi120 && mouse_outside &&
+                        rc062 && rc063;
     std::printf(
         "app_window_history remote=%d alt=%d reconnect=%d translated=%d "
-        "hidden_edit=%d popup_edit=%d alt_iso=%d multiline=%d "
+        "hidden_edit=%d popup_edit=%d cursor_edit=%d click_cursor=%d "
+        "alt_iso=%d multiline=%d "
         "multiline_recall=%d empty_recall=%d cd_fusion=%d cd_quoting=%d "
         "cd_guards=%d ro_path=%d fm_path=%d cache_invalidation=%d "
         "mouse_click=%d mouse_path=%d mouse_wheel=%d mouse_dpi120=%d "
-        "mouse_outside=%d exit=%d\n",
+        "mouse_outside=%d rc062=%d rc063=%d exit=%d\n",
         remote ? 1 : 0, alt ? 1 : 0, reconnect ? 1 : 0, translated ? 1 : 0,
-        hidden_edit ? 1 : 0, popup_edit ? 1 : 0, alt_iso ? 1 : 0,
+        hidden_edit ? 1 : 0, popup_edit ? 1 : 0, cursor_edit ? 1 : 0,
+        click_cursor ? 1 : 0, alt_iso ? 1 : 0,
         multiline ? 1 : 0, multiline_recall ? 1 : 0, empty_recall ? 1 : 0,
         cd_fusion ? 1 : 0, cd_quoting ? 1 : 0, cd_guards ? 1 : 0,
         ro_path ? 1 : 0, fm_path ? 1 : 0, cache_invalidation ? 1 : 0,
         mouse_click ? 1 : 0, mouse_path ? 1 : 0, mouse_wheel ? 1 : 0,
-        mouse_dpi120 ? 1 : 0, mouse_outside ? 1 : 0, passed ? 0 : 1);
+        mouse_dpi120 ? 1 : 0, mouse_outside ? 1 : 0, rc062 ? 1 : 0,
+        rc063 ? 1 : 0, passed ? 0 : 1);
     return passed ? 0 : 1;
 }

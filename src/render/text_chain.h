@@ -13,7 +13,7 @@
 
 namespace sutty::render {
 
-// owns the menu font-size entry and runtime rebuild; owns
+// P1-04d-1 owns the menu font-size entry and runtime rebuild; P3-05 owns
 // shortcuts, wheel, high contrast and persistence.
 inline constexpr float kDefaultFontSizePoints = 12.0f;
 inline constexpr float kMinFontSizePoints = 8.0f;
@@ -33,7 +33,7 @@ struct FontMetrics {
     unsigned cell_width = 0;   // physical pixels (D2D target is fixed at 96 DPI)
     unsigned cell_height = 0;  // physical pixels
     int baseline = 0;          // pixels from the cell top
-    // decoration offsets are screen-space pixels from the baseline.
+    // P1-04c-1: decoration offsets are screen-space pixels from the baseline.
     // Underline is positive (below); strikethrough is negative (above).
     int underline_offset = 0;
     unsigned underline_thickness = 1;
@@ -65,7 +65,7 @@ struct GlyphMatch {
     Microsoft::WRL::ComPtr<IDWriteFontFace> face;
     UINT16 glyph_index = 0;
     std::wstring family;
-    // exact Bold/Italic face was unavailable; the normal face is
+    // P1-04c-4: exact Bold/Italic face was unavailable; the normal face is
     // reused. Italic fallback deliberately stays upright (no shear).
     bool synthetic_bold = false;
     bool italic_fallback = false;
@@ -75,7 +75,7 @@ struct GlyphMatch {
     }
 };
 
-// cluster shaping output. The advances/offsets are in DIPs at the
+// P1-04b-4 cluster shaping output. The advances/offsets are in DIPs at the
 // requested em size; TextRunBuilder rescales the horizontal advance to the
 // terminal cell grid before handing them to DrawGlyphRun.
 struct ShapedCluster {
@@ -88,8 +88,8 @@ struct ShapedCluster {
     bool italic_fallback = false;
 };
 
-// DirectWrite 1.0 font chain and cell metrics. owns the factory,
-// system font collection, family resolution and metric formula; owns
+// DirectWrite 1.0 font chain and cell metrics. P1-04a owns the factory,
+// system font collection, family resolution and metric formula; P1-04b owns
 // the per-family face cache and the bounded codepoint -> glyph cache. The first
 // installed monospace family in the supplied chain (Consolas -> Courier New by
 // default) is the metric source; a proportional CJK fallback is never used as
@@ -120,9 +120,9 @@ public:
     bool ResolveGlyph(UINT32 codepoint, GlyphMatch* out) noexcept {
         return ResolveGlyph(codepoint, GlyphStyle{}, out);
     }
-    // shape one terminal cell cluster (base + combining marks /
+    // P1-04b-4: shape one terminal cell cluster (base + combining marks /
     // variation selectors / surrogate pair) with the first chain face that
-    // supports the whole cluster. prefers the exact face for the
+    // supports the whole cluster. P1-04c-4 prefers the exact face for the
     // requested Bold/Italic style and falls back to the normal face.
     bool ShapeCluster(
         const std::wstring& cluster,
@@ -145,15 +145,15 @@ public:
 #ifdef SUTTY_TEXT_CHAIN_TEST_HOOKS
     // Small-capacity seam for LRU/eviction tests; production stays at 8192.
     void SetGlyphCacheCapacityForTesting(std::size_t capacity) noexcept;
-    // observable LRU size so the cache-failure test can prove the
+    // SUT-27: observable LRU size so the cache-failure test can prove the
     // insertion path did not leave an orphan node behind.
     std::size_t glyph_lru_size_for_testing() const noexcept {
         return glyph_lru_.size();
     }
-    // lower the per-cluster shaping capacity once so tests can force
+    // SUT-32: lower the per-cluster shaping capacity once so tests can force
     // DWrite's real ERROR_INSUFFICIENT_BUFFER path. Zero restores the estimate.
     void SetShapeClusterGlyphCapacityForTesting(UINT32 capacity) noexcept;
-    // throw once at the named allocation site so tests can prove the
+    // SUT-27: throw once at the named allocation site so tests can prove the
     // public noexcept boundary returns false instead of terminating.
     enum class AllocationFaultPoint {
         kInitializeDefaultFamilies,

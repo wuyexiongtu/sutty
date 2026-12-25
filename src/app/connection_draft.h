@@ -9,7 +9,7 @@
 
 namespace sutty {
 
-// ordered connection chain nodes shown in the connection dialog.
+// RC-04-4: ordered connection chain nodes shown in the connection dialog.
 // Consecutive proxy nodes form the ingress proxy chain of the following SSH
 // node; proxies after the last jump belong to the target.
 enum class ConnectionChainNodeKind : std::uint8_t {
@@ -33,7 +33,7 @@ struct ConnectionChainNode {
     void ClearSecrets() noexcept;
 };
 
-// transient connection input owned by the connection dialog.
+// P2-02a-1: transient connection input owned by the connection dialog.
 //
 // This is deliberately not a persisted profile type: it has no file format,
 // no serialization, and no global owner. A caller fills it in memory, moves it
@@ -122,6 +122,19 @@ bool ValidateConnectionDraft(const ConnectionDraft& draft,
 // reset to a default, secret-free value and the draft is cleared.
 bool BuildSshSessionConfig(ConnectionDraft draft, ssh::SshSessionConfig* config,
                            ConnectionDraftError* error);
+
+// RC-06-6a: returns true when every SSH/proxy hop has the credential input
+// needed to rebuild an equivalent connection directly from process memory.
+// Does not inspect logs or persistence.
+bool SshConfigHasReusableCredentials(
+    const ssh::SshSessionConfig& config) noexcept;
+
+// RC-06-6a: builds a dialog prefill containing target/chain topology and
+// non-secret auth fields only. Secrets are deliberately never copied here;
+// callers open the dialog so the user re-enters them when direct reuse is not
+// possible or they cancel a fresh connection.
+ConnectionDraft MakePrefillDraftFromSshConfig(
+    const ssh::SshSessionConfig& config);
 
 #ifdef SUTTY_D2D_TEST_HOOKS
 void FailNextConnectionDraftValidationMessageForTesting() noexcept;

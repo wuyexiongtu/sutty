@@ -1,4 +1,4 @@
-// AppWindow per-pane tmux compatibility mode, menu check state,
+// RC-05-2: AppWindow per-pane tmux compatibility mode, menu check state,
 // polling timer, notification routing, focus/reconnect cleanup and status hint.
 #include "app_window.h"
 
@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "clipboard.h"
 #include "session.h"
 #include "session_worker.h"
 
@@ -173,6 +174,13 @@ public:
         if (state_ != SessionState::kRunning) {
             return false;
         }
+        if (fail_next_key_) {
+            fail_next_key_ = false;
+            if (error != nullptr) {
+                error->code = SessionErrorCode::kQueueFull;
+            }
+            return false;
+        }
         key_events_.push_back(key);
         return true;
     }
@@ -201,11 +209,17 @@ public:
         if (error != nullptr) {
             error->Clear();
         }
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++scroll_calls_;
         return true;
     }
 
     bool CopyText(const sutty::terminal::TextRange&, std::string* utf8,
                   SessionError* error) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ++copy_calls_;
+        }
         if (utf8 != nullptr) {
             utf8->clear();
         }
@@ -407,6 +421,16 @@ public:
         key_events_.clear();
     }
 
+    void FailNextKey() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        fail_next_key_ = true;
+    }
+
+    std::size_t scroll_calls() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return scroll_calls_;
+    }
+
     std::vector<sutty::terminal::MouseEvent> mouse_events() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return mouse_events_;
@@ -432,6 +456,11 @@ public:
         return last_cd_query_;
     }
 
+    std::size_t copy_calls() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return copy_calls_;
+    }
+
 private:
     void Notify(SessionNotification notification) {
         if (observer_ != nullptr) {
@@ -453,6 +482,9 @@ private:
     std::vector<std::string> inputs_;
     std::vector<sutty::terminal::KeyEvent> key_events_;
     std::vector<sutty::terminal::MouseEvent> mouse_events_;
+    std::size_t copy_calls_ = 0;
+    std::size_t scroll_calls_ = 0;
+    bool fail_next_key_ = false;
     std::uint64_t next_cd_id_ = 1;
     std::vector<std::uint64_t> cd_requests_;
     CdDirectoryQuery last_cd_query_;
@@ -493,17 +525,49 @@ bool WaitUntil(HWND hwnd, Predicate predicate, unsigned timeout_ms = 800) {
     }
 }
 
+class TmuxFakeClipboard final : public sutty::Clipboard {
+public:
+    sutty::ClipboardReadResult ReadText(HWND, std::wstring* text,
+                                        std::wstring* error,
+                                        std::size_t) override {
+        if (text != nullptr) {
+            text->clear();
+        }
+        if (error != nullptr) {
+            error->clear();
+        }
+        return sutty::ClipboardReadResult::kOk;
+    }
+
+    bool WriteText(HWND, std::wstring_view text,
+                   std::wstring* error) override {
+        ++write_calls;
+        last_text.assign(text);
+        if (error != nullptr) {
+            error->clear();
+        }
+        return true;
+    }
+
+    unsigned write_calls = 0;
+    std::wstring last_text;
+};
+
 struct Fixture {
     std::unique_ptr<AppWindow> window;
     TmuxFakeWorker* fake = nullptr;
+    std::unique_ptr<TmuxFakeClipboard> clipboard_owner;
+    TmuxFakeClipboard* clipboard = nullptr;
 
     HWND hwnd() const { return window->hwnd(); }
 };
 
 bool InitFixture(Fixture* fixture, std::uint64_t generation) {
+    fixture->clipboard_owner = std::make_unique<TmuxFakeClipboard>();
+    fixture->clipboard = fixture->clipboard_owner.get();
     fixture->window = std::make_unique<AppWindow>(
         GetModuleHandleW(nullptr), sutty::win32::DpiMetrics{96, 96}, false,
-        nullptr, nullptr);
+        std::move(fixture->clipboard_owner), nullptr);
     if (!fixture->window->Create(SW_HIDE)) {
         return false;
     }
@@ -1200,12 +1264,10 @@ void TestTmuxEffectiveCwdPathCandidatesAndExpiry() {
     Check("cwd.path_change.one", matches.size() == 1);
     Check("cwd.path_change.beta", MatchesContain(matches, L"cd beta"));
 
-    SendKeyTranslated(hwnd, VK_TAB);
+    SendKeyTranslated(hwnd, VK_RIGHT);
     PumpMessages(hwnd, 0);
-    Check("cwd.tab.payload",
-          f.fake->last_input() ==
-              std::string(3, '\x7f') + "cd beta/");
-    Check("cwd.tab.hidden",
+    Check("cwd.right.payload", f.fake->last_input() == "beta/");
+    Check("cwd.right.hidden",
           !window->history_popup_visible_for_testing());
 
     // Expiry falls back to OSC 7, closes the gate, and invalidates the line.
@@ -1536,8 +1598,8 @@ void TestTmuxMouseCursorPositioning() {
     PumpMessages(hwnd, 0);
     Check("mouse.wrap.right4", keys_are(sutty::terminal::Key::kRight, 4));
 
-    // Dragging in the alternate screen cancels the pending click without
-    // creating a local selection or emitting cursor keys.
+    // RC-06-4: mouse-off dragging abandons cursor positioning and selects the
+    // current alternate-screen snapshot instead.
     f.fake->ClearKeyEvents();
     SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
                  MAKELPARAM(cell_x(columns - 2), cell_y(0)));
@@ -1547,8 +1609,8 @@ void TestTmuxMouseCursorPositioning() {
                  MAKELPARAM(cell_x(columns - 2) + 100, cell_y(1)));
     PumpMessages(hwnd, 0);
     Check("mouse.drag.no_keys", f.fake->key_events().empty());
-    Check("mouse.drag.no_selection",
-          !window->has_selection_for_testing() &&
+    Check("mouse.drag.selection",
+          window->has_selection_for_testing() &&
               !window->selection_drag_active_for_testing());
 
     // A rapid second click (WM_LBUTTONDBLCLK) still positions the cursor.
@@ -1641,8 +1703,8 @@ void TestTmuxMouseCursorPositioning() {
     PumpMessages(hwnd, 0);
     Check("mouse.gate_closed.no_keys", f.fake->key_events().empty());
     Check("mouse.gate_closed.no_mouse", f.fake->mouse_events().empty());
-    Check("mouse.gate_closed.no_selection",
-          !window->has_selection_for_testing());
+    Check("mouse.gate_closed.local_selection_allowed",
+          window->has_selection_for_testing());
 }
 
 void TestTmuxAutoDetectHint() {
@@ -1759,6 +1821,558 @@ void TestTmuxAutoDetectHint() {
     Check("auto.rearmed", f.fake->tmux_post_count() == before_disable + 1);
 }
 
+void TestRc064AltSelectionCopyCtrlAndTuiHint() {
+    Fixture f;
+    Check("rc064.init", InitFixture(&f, 1));
+    if (f.window == nullptr || f.fake == nullptr) {
+        return;
+    }
+    AppWindow* window = f.window.get();
+    HWND hwnd = f.hwnd();
+    const unsigned rows = window->grid_rows();
+    const unsigned columns = window->grid_columns();
+    Check("rc064.grid", rows >= 3 && columns >= 16);
+    if (rows < 3 || columns < 16) {
+        return;
+    }
+    window->SetTmuxProbeClockForTesting(10000);
+    const auto layout = window->pane_grid_for_testing(101, 101);
+    const auto cell_x = [&](unsigned column) {
+        return static_cast<int>(layout.origin_x) +
+               static_cast<int>((column * 2u + 1u) * layout.cell_width / 2u);
+    };
+    const auto cell_y = [&](unsigned row) {
+        return static_cast<int>(layout.origin_y) +
+               static_cast<int>((row * 2u + 1u) * layout.cell_height / 2u);
+    };
+    const auto make_alt_frame = [&](std::uint64_t generation,
+                                    std::uint64_t first_line,
+                                    std::uint8_t mouse_mode,
+                                    unsigned cursor_row,
+                                    unsigned cursor_column) {
+        auto frame = std::make_shared<FrameSnapshot>();
+        frame->generation = generation;
+        frame->screen.rows = rows;
+        frame->screen.cols = columns;
+        frame->screen.alt_screen = true;
+        frame->screen.mouse_mode = mouse_mode;
+        frame->screen.cursor.visible = true;
+        frame->screen.cursor.row = cursor_row;
+        frame->screen.cursor.column = cursor_column;
+        frame->screen.lines.resize(rows);
+        for (unsigned row = 0; row < rows; ++row) {
+            auto& line = frame->screen.lines[row];
+            line.line_id = first_line + row;
+            line.cells.resize(columns);
+            for (auto& cell : line.cells) {
+                cell.cluster = L" ";
+                cell.width_cells = 1;
+            }
+        }
+        frame->damage.full = true;
+        return frame;
+    };
+    const auto put_text = [](FrameSnapshot& frame, unsigned row,
+                             unsigned column, const wchar_t* text) {
+        for (std::size_t i = 0; text[i] != L'\0'; ++i) {
+            frame.screen.lines[row].cells[column + i].cluster =
+                std::wstring(1, text[i]);
+            frame.screen.lines[row].cells[column + i].width_cells = 1;
+        }
+    };
+    const auto copy_command = [&]() {
+        SendMessageW(hwnd, WM_COMMAND,
+                     static_cast<WPARAM>(CommandId::kEditCopy), 0);
+        PumpMessages(hwnd, 0);
+    };
+
+    PushAltFrame(&f, 2, true, columns, rows);
+    ToggleAndReachReady(&f, nullptr, hwnd);
+    Check("rc064.ready", window->tmux_shell_assist_allowed_for_testing());
+
+    auto frame = make_alt_frame(3, 9700, 0, 0, 10);
+    put_text(*frame, 0, 0, L"alpha beta");
+    put_text(*frame, 1, 0, L"second line");
+    f.fake->PushFrame(std::move(frame));
+    PumpMessages(hwnd, 30);
+
+    // mouse off: dragging past the threshold selects the visible alt snapshot
+    // and never sends cursor keys or invokes worker scrollback CopyText.
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cell_x(0), cell_y(0)));
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    PumpMessages(hwnd, 0);
+    Check("rc064.drag.no_keys", f.fake->key_events().empty());
+    Check("rc064.drag.no_mouse", f.fake->mouse_events().empty());
+    Check("rc064.drag.selection",
+          window->has_selection_for_testing() &&
+              !window->selection_drag_active_for_testing());
+    const unsigned clipboard_before = f.clipboard->write_calls;
+    copy_command();
+    Check("rc064.copy.writes", f.clipboard->write_calls == clipboard_before + 1);
+    Check("rc064.copy.text", f.clipboard->last_text == L"alpha beta");
+    Check("rc064.copy.no_worker_scrollback", f.fake->copy_calls() == 0);
+
+    // Any new alternate-screen frame clears the selection.
+    auto next_frame = make_alt_frame(4, 9800, 0, 0, 10);
+    put_text(*next_frame, 0, 0, L"alpha beta");
+    f.fake->PushFrame(std::move(next_frame));
+    PumpMessages(hwnd, 30);
+    Check("rc064.new_alt_frame_clears", !window->has_selection_for_testing());
+
+    // Ctrl+left mouse off performs local positioning and never selects, even
+    // when dragged.
+    {
+        auto ctrl_frame = make_alt_frame(5, 9900, 0, 0, 9);
+        put_text(*ctrl_frame, 0, 0, L"alpha beta");
+        f.fake->PushFrame(std::move(ctrl_frame));
+        PumpMessages(hwnd, 30);
+    }
+    f.fake->ClearKeyEvents();
+    window->SetSessionModifiersForTesting(false, true);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cell_x(2), cell_y(0)));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                 MAKELPARAM(cell_x(2), cell_y(0)));
+    window->ClearSessionModifiersForTesting();
+    PumpMessages(hwnd, 0);
+    {
+        const auto keys = f.fake->key_events();
+        bool left7 = keys.size() == 7;
+        for (const auto& event : keys) {
+            left7 = left7 && event.key == sutty::terminal::Key::kLeft &&
+                    !event.shift && !event.control && !event.alt;
+        }
+        Check("rc064.ctrl.mouse_off.left7", left7);
+    }
+    Check("rc064.ctrl.mouse_off.no_selection",
+          !window->has_selection_for_testing());
+
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    window->SetSessionModifiersForTesting(false, true);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cell_x(2), cell_y(0)));
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    window->ClearSessionModifiersForTesting();
+    PumpMessages(hwnd, 0);
+    Check("rc064.ctrl.mouse_off.drag_no_keys", f.fake->key_events().empty());
+    Check("rc064.ctrl.mouse_off.drag_no_selection",
+          !window->has_selection_for_testing() &&
+              !window->selection_drag_active_for_testing());
+
+    // mouse on: Ctrl+left bypasses remote mouse reporting, moves locally and
+    // never selects; dragging cancels without leaking remote events/selection.
+    auto mouse_on = make_alt_frame(6, 10000, 1, 0, 9);
+    put_text(*mouse_on, 0, 0, L"alpha beta");
+    f.fake->PushFrame(std::move(mouse_on));
+    PumpMessages(hwnd, 30);
+    Check("rc064.new_frame_clears2", !window->has_selection_for_testing());
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    window->SetSessionModifiersForTesting(false, true);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cell_x(2), cell_y(0)));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                 MAKELPARAM(cell_x(2), cell_y(0)));
+    window->ClearSessionModifiersForTesting();
+    PumpMessages(hwnd, 0);
+    {
+        const auto keys = f.fake->key_events();
+        bool left7 = keys.size() == 7;
+        for (const auto& event : keys) {
+            left7 = left7 && event.key == sutty::terminal::Key::kLeft &&
+                    !event.shift && !event.control && !event.alt;
+        }
+        Check("rc064.ctrl.mouse_on.left7", left7);
+    }
+    Check("rc064.ctrl.mouse_on.no_mouse", f.fake->mouse_events().empty());
+    Check("rc064.ctrl.mouse_on.no_selection",
+          !window->has_selection_for_testing());
+
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    window->SetSessionModifiersForTesting(false, true);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cell_x(2), cell_y(0)));
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    window->ClearSessionModifiersForTesting();
+    PumpMessages(hwnd, 0);
+    Check("rc064.ctrl.mouse_on.drag_no_keys", f.fake->key_events().empty());
+    Check("rc064.ctrl.mouse_on.drag_no_mouse", f.fake->mouse_events().empty());
+    Check("rc064.ctrl.mouse_on.drag_no_selection",
+          !window->has_selection_for_testing());
+    Check("rc064.ctrl.mouse_on.remote_not_sent",
+          f.fake->mouse_events().empty());
+
+    // mouse on: Shift+left bypasses remote mouse and selects the current alt
+    // snapshot for copying.
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    window->SetSessionModifiersForTesting(true, false);
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cell_x(0), cell_y(0)));
+    SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                 MAKELPARAM(cell_x(10), cell_y(0)));
+    window->ClearSessionModifiersForTesting();
+    PumpMessages(hwnd, 0);
+    Check("rc064.shift.mouse_on.no_mouse", f.fake->mouse_events().empty());
+    Check("rc064.shift.mouse_on.selection",
+          window->has_selection_for_testing());
+    const unsigned clipboard_before_shift = f.clipboard->write_calls;
+    copy_command();
+    Check("rc064.shift.copy",
+          f.clipboard->write_calls == clipboard_before_shift + 1 &&
+              f.clipboard->last_text == L"alpha beta" &&
+              f.fake->copy_calls() == 0);
+
+    // Leaving the alternate screen clears selection.
+    PushAltFrame(&f, 7, false, columns, rows);
+    Check("rc064.leave_alt_clears", !window->has_selection_for_testing());
+    PushAltFrame(&f, 8, true, columns, rows);
+    PublishValid(f.fake, f.fake->last_tmux_request_id());
+    PumpMessages(hwnd, 30);
+    Check("rc064.reenter_ready",
+          window->tmux_shell_assist_allowed_for_testing());
+
+    // Gate closed but mode enabled: double click selects a word and triple
+    // click selects the line on the current alt snapshot.
+    auto off_frame = make_alt_frame(9, 10100, 0, 0, 10);
+    put_text(*off_frame, 0, 0, L"alpha beta");
+    f.fake->PushFrame(std::move(off_frame));
+    PumpMessages(hwnd, 30);
+    window->PollTmuxProbeForTesting();
+    f.fake->PublishTmuxResult(MakeTmuxResult(
+        f.fake->last_tmux_request_id(), "vim"));
+    PumpMessages(hwnd, 30);
+    Check("rc064.vim_gate_closed",
+          !window->tmux_shell_assist_allowed_for_testing());
+    {
+        const auto first_click = [&]() {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                         MAKELPARAM(cell_x(7), cell_y(0)));
+            SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                         MAKELPARAM(cell_x(7), cell_y(0)));
+        };
+        first_click();
+        SendMessageW(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON,
+                     MAKELPARAM(cell_x(7), cell_y(0)));
+        SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                     MAKELPARAM(cell_x(7), cell_y(0)));
+        PumpMessages(hwnd, 0);
+        Check("rc064.dblclk.word_selection",
+              window->has_selection_for_testing());
+        const unsigned before = f.clipboard->write_calls;
+        copy_command();
+        Check("rc064.dblclk.copy_word",
+              f.clipboard->write_calls == before + 1 &&
+                  f.clipboard->last_text == L"beta" &&
+                  f.fake->copy_calls() == 0);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON,
+                     MAKELPARAM(cell_x(7), cell_y(0)));
+        SendMessageW(hwnd, WM_LBUTTONUP, 0,
+                     MAKELPARAM(cell_x(7), cell_y(0)));
+        PumpMessages(hwnd, 0);
+        Check("rc064.triple.line_selection",
+              window->has_selection_for_testing());
+        const unsigned before_line = f.clipboard->write_calls;
+        copy_command();
+        Check("rc064.triple.copy_line",
+              f.clipboard->write_calls == before_line + 1 &&
+                  f.clipboard->last_text == L"alpha beta" &&
+                  f.fake->copy_calls() == 0);
+    }
+
+    // TUI exit hint: non-shell -> allowed shell while line is unknown shows the
+    // persistent status hint; Ctrl+C clears it (and line_unknown).
+    const sutty::SessionTab* pane = window->session_pane_for_testing(101);
+    Check("rc064.tui.pane", pane != nullptr);
+    if (pane == nullptr) {
+        return;
+    }
+    Check("rc064.tui.unknown_before",
+          pane->command_history.line_unknown());
+    window->PollTmuxProbeForTesting();
+    PublishValid(f.fake, f.fake->last_tmux_request_id(), "bash");
+    PumpMessages(hwnd, 30);
+    Check("rc064.tui.ready",
+          window->tmux_shell_assist_allowed_for_testing());
+    CheckContains("rc064.tui.hint_shown", window->status_text_for_testing(),
+                  L"tmux 已回到 shell：按 Enter 或 Ctrl+C 重置命令辅助");
+    SendChar(hwnd, L'\x03');
+    PumpMessages(hwnd, 0);
+    Check("rc064.tui.hint_cleared",
+          window->status_text_for_testing().find(
+              L"tmux 已回到 shell") == std::wstring::npos);
+    Check("rc064.tui.line_reset",
+          !pane->command_history.line_unknown());
+
+    // Returning from vim again shows the hint; disabling tmux compat mode
+    // clears it.
+    window->PollTmuxProbeForTesting();
+    f.fake->PublishTmuxResult(MakeTmuxResult(
+        f.fake->last_tmux_request_id(), "vim"));
+    PumpMessages(hwnd, 30);
+    window->PollTmuxProbeForTesting();
+    PublishValid(f.fake, f.fake->last_tmux_request_id(), "bash");
+    PumpMessages(hwnd, 30);
+    CheckContains("rc064.tui.hint_again", window->status_text_for_testing(),
+                  L"tmux 已回到 shell：按 Enter 或 Ctrl+C 重置命令辅助");
+    SendTmuxCommand(window);
+    PumpMessages(hwnd, 20);
+    Check("rc064.tui.disabled",
+          !window->tmux_compat_enabled_for_pane_for_testing(101));
+    Check("rc064.tui.hint_cleared_on_disable",
+          window->status_text_for_testing().find(
+              L"tmux 已回到 shell") == std::wstring::npos);
+}
+
+void TestRc065AlternateScreenWheel() {
+    Fixture f;
+    Check("rc065.init", InitFixture(&f, 1));
+    if (f.window == nullptr || f.fake == nullptr) {
+        return;
+    }
+    AppWindow* window = f.window.get();
+    HWND hwnd = f.hwnd();
+    window->SetTmuxProbeClockForTesting(10000);
+    const unsigned rows = window->grid_rows();
+    const unsigned columns = window->grid_columns();
+
+    const auto make_wheel_frame = [&](std::uint64_t generation, bool alt,
+                                      std::uint8_t mouse_mode,
+                                      bool alternate_scroll, int scroll_max) {
+        auto frame = std::make_shared<FrameSnapshot>();
+        frame->generation = generation;
+        frame->screen.rows = rows;
+        frame->screen.cols = columns;
+        frame->screen.alt_screen = alt;
+        frame->screen.mouse_mode = mouse_mode;
+        frame->screen.alternate_scroll = alternate_scroll;
+        frame->screen.cursor.visible = true;
+        frame->scroll_max_offset = scroll_max;
+        frame->screen.lines.resize(rows);
+        for (unsigned row = 0; row < rows; ++row) {
+            auto& line = frame->screen.lines[row];
+            line.line_id = row + 1;
+            line.cells.resize(columns);
+            for (auto& cell : line.cells) {
+                cell.cluster = L" ";
+                cell.width_cells = 1;
+            }
+        }
+        frame->damage.full = true;
+        return frame;
+    };
+    const auto send_wheel = [&](int delta, WPARAM keys = 0) {
+        RECT client{};
+        POINT point{0, 0};
+        if (GetClientRect(hwnd, &client) != FALSE) {
+            point.x = (client.left + client.right) / 2;
+            point.y = (client.top + client.bottom) / 2;
+            ClientToScreen(hwnd, &point);
+        }
+        SendMessageW(hwnd, WM_MOUSEWHEEL,
+                     MAKEWPARAM(keys, static_cast<WORD>(delta)),
+                     MAKELPARAM(point.x, point.y));
+        PumpMessages(hwnd, 0);
+    };
+    const auto push_frame = [&](FrameSnapshotPtr frame) {
+        f.fake->PushFrame(std::move(frame));
+        PumpMessages(hwnd, 30);
+    };
+    const auto keys_are = [&](sutty::terminal::Key key, std::size_t count) {
+        const auto events = f.fake->key_events();
+        if (events.size() != count) {
+            return false;
+        }
+        for (const auto& event : events) {
+            if (event.key != key || event.shift || event.control || event.alt) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto toggle_command = [&]() {
+        SendMessageW(hwnd, WM_COMMAND,
+                     MAKEWPARAM(
+                         static_cast<WORD>(
+                             sutty::CommandId::kViewAlternateScrollWheel),
+                         0),
+                     0);
+        PumpMessages(hwnd, 0);
+    };
+
+    HMENU view_menu =
+        GetMenu(hwnd) != nullptr ? GetSubMenu(GetMenu(hwnd), 2) : nullptr;
+    Check("rc065.menu.view", view_menu != nullptr);
+    const DWORD initial_state =
+        view_menu != nullptr
+            ? GetMenuState(view_menu,
+                           static_cast<UINT>(
+                               sutty::CommandId::kViewAlternateScrollWheel),
+                           MF_BYCOMMAND)
+            : 0;
+    Check("rc065.menu.default_on",
+          window->alternate_scroll_wheel_enabled_for_testing() &&
+              (initial_state & MF_CHECKED) != 0 &&
+              (initial_state & MF_GRAYED) == 0);
+
+    // Menu on (default), DECSET 1007 off, mouse off: wheel becomes 3/6 plain
+    // Up/Down keys, half-notch deltas accumulate.
+    push_frame(make_wheel_frame(2, true, 0, false, 0));
+    const std::size_t scroll_before_alt = f.fake->scroll_calls();
+    f.fake->ClearKeyEvents();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.up3", keys_are(sutty::terminal::Key::kUp, 3));
+    f.fake->ClearKeyEvents();
+    send_wheel(-WHEEL_DELTA);
+    Check("rc065.down3", keys_are(sutty::terminal::Key::kDown, 3));
+    f.fake->ClearKeyEvents();
+    send_wheel(WHEEL_DELTA / 2);
+    Check("rc065.half_no_keys", f.fake->key_events().empty());
+    send_wheel(WHEEL_DELTA / 2);
+    Check("rc065.half_accumulates",
+          keys_are(sutty::terminal::Key::kUp, 3));
+    f.fake->ClearKeyEvents();
+    send_wheel(WHEEL_DELTA * 2);
+    Check("rc065.two_notches", keys_are(sutty::terminal::Key::kUp, 6));
+    // Real WM_MOUSEWHEEL carries a signed 16-bit delta; 32760 is the largest
+    // multiple of WHEEL_DELTA and yields 273 notches * 3 = 819 keys.
+    f.fake->ClearKeyEvents();
+    send_wheel(32760);
+    Check("rc065.large_delta",
+          keys_are(sutty::terminal::Key::kUp, 819));
+
+    // Queue failure stops this send; the next wheel works again.
+    f.fake->ClearKeyEvents();
+    f.fake->FailNextKey();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.failure_no_keys", f.fake->key_events().empty());
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.failure_recovers",
+          keys_are(sutty::terminal::Key::kUp, 3));
+    Check("rc065.alt_no_local_scroll",
+          f.fake->scroll_calls() == scroll_before_alt);
+
+    // Turn the runtime menu switch off: no wheel keys when DECSET 1007 is off.
+    toggle_command();
+    Check("rc065.menu.off",
+          !window->alternate_scroll_wheel_enabled_for_testing());
+    if (view_menu != nullptr) {
+        const DWORD off_state = GetMenuState(
+            view_menu,
+            static_cast<UINT>(sutty::CommandId::kViewAlternateScrollWheel),
+            MF_BYCOMMAND);
+        Check("rc065.menu.off_unchecked", (off_state & MF_CHECKED) == 0);
+    }
+    push_frame(make_wheel_frame(3, true, 0, false, 0));
+    f.fake->ClearKeyEvents();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.menu_off_no_1007_no_keys", f.fake->key_events().empty());
+    Check("rc065.menu_off_no_local_scroll",
+          f.fake->scroll_calls() == scroll_before_alt);
+
+    // DECSET 1007 alone enables translation while the menu is off.
+    push_frame(make_wheel_frame(4, true, 0, true, 0));
+    f.fake->ClearKeyEvents();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.1007_enables", keys_are(sutty::terminal::Key::kUp, 3));
+    Check("rc065.1007_pane_flag",
+          window->session_pane_for_testing(101)->alternate_scroll);
+    // Leaving the alternate screen drops the cached mode on the pane.
+    push_frame(make_wheel_frame(5, false, 0, true, 0));
+    Check("rc065.leave_alt_clears_1007",
+          !window->session_pane_for_testing(101)->alternate_scroll);
+
+    // Menu back on; mouse_mode != 0 keeps remote wheel reporting priority.
+    toggle_command();
+    Check("rc065.menu.on_again",
+          window->alternate_scroll_wheel_enabled_for_testing());
+    push_frame(make_wheel_frame(6, true, 1, true, 0));
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.mouse_mode_remote_no_keys",
+          f.fake->key_events().empty() &&
+              !f.fake->mouse_events().empty());
+
+    // Shift/Alt suppress translation but still consume the wheel.
+    push_frame(make_wheel_frame(7, true, 0, false, 0));
+    f.fake->ClearKeyEvents();
+    f.fake->ClearMouseEvents();
+    window->SetSessionModifiersForTesting(true, false);
+    send_wheel(WHEEL_DELTA, MK_SHIFT);
+    window->ClearSessionModifiersForTesting();
+    Check("rc065.shift_no_keys",
+          f.fake->key_events().empty() && f.fake->mouse_events().empty());
+    window->SetSessionModifiersForTesting(false, false, true);
+    send_wheel(WHEEL_DELTA, MK_ALT);
+    window->ClearSessionModifiersForTesting();
+    Check("rc065.alt_no_keys",
+          f.fake->key_events().empty() && f.fake->mouse_events().empty());
+
+    // Ctrl+wheel always changes font size, never sends session keys.
+    const float base_font = window->font_size_points_for_testing();
+    f.fake->ClearKeyEvents();
+    window->SetSessionModifiersForTesting(false, true);
+    send_wheel(WHEEL_DELTA, MK_CONTROL);
+    window->ClearSessionModifiersForTesting();
+    Check("rc065.ctrl_wheel_font",
+          window->font_size_points_for_testing() ==
+                  base_font + sutty::render::kFontSizeStepPoints &&
+              f.fake->key_events().empty());
+    window->set_font_size_for_testing(base_font);
+    Check("rc065.alt_no_local_scroll_after_mods",
+          f.fake->scroll_calls() == scroll_before_alt);
+
+    // Primary screen keeps local scrollback scrolling, no arrow keys.
+    push_frame(make_wheel_frame(8, false, 0, false, 40));
+    f.fake->ClearKeyEvents();
+    const std::size_t scroll_before_primary = f.fake->scroll_calls();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.primary_local_scroll",
+          f.fake->scroll_calls() == scroll_before_primary + 1 &&
+              f.fake->key_events().empty() &&
+              window->scroll_target_offset_for_testing() == 3);
+
+    // tmux compat shell gate suppresses translation; TUI (vim) gate-closed
+    // allows translation again.
+    push_frame(make_wheel_frame(9, true, 0, false, 0));
+    ToggleAndReachReady(&f, nullptr, hwnd);
+    Check("rc065.tmux_ready",
+          window->tmux_shell_assist_allowed_for_testing());
+    f.fake->ClearKeyEvents();
+    const std::size_t scroll_before_tmux = f.fake->scroll_calls();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.tmux_shell_suppressed",
+          f.fake->key_events().empty() &&
+              f.fake->scroll_calls() == scroll_before_tmux);
+    window->PollTmuxProbeForTesting();
+    f.fake->PublishTmuxResult(MakeTmuxResult(
+        f.fake->last_tmux_request_id(), "vim"));
+    PumpMessages(hwnd, 30);
+    Check("rc065.tmux_vim_gate_closed",
+          !window->tmux_shell_assist_allowed_for_testing());
+    f.fake->ClearKeyEvents();
+    send_wheel(WHEEL_DELTA);
+    Check("rc065.tmux_vim_allows_arrows",
+          keys_are(sutty::terminal::Key::kUp, 3));
+}
+
 }  // namespace
 
 int main() {
@@ -1771,6 +2385,8 @@ int main() {
     TestTmuxSubmitProbeTimer();
     TestTmuxMouseCursorPositioning();
     TestTmuxAutoDetectHint();
+    TestRc064AltSelectionCopyCtrlAndTuiHint();
+    TestRc065AlternateScreenWheel();
     if (g_failures != 0) {
         std::printf("app_window_tmux_compat exit=1 failures=%d\n", g_failures);
         return 1;

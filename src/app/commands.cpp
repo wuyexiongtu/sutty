@@ -22,8 +22,11 @@ bool IsCommandEnabled(CommandId command) noexcept {
     case CommandId::kViewIncreaseFont:
     case CommandId::kViewDecreaseFont:
     case CommandId::kViewResetFont:
+    case CommandId::kViewAlternateScrollWheel:
     case CommandId::kHelpAbout:
     case CommandId::kHelpTopics:
+    case CommandId::kEditToggleAutoSuggest:
+    case CommandId::kEditShowSuggestions:
         return true;
     default:
         return false;

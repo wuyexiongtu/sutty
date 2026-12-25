@@ -495,7 +495,7 @@ bool RunJumpVerifierAttached() {
     return started && prompts && attached && order && closed;
 }
 
-// 4: two jumps plus target each prompt independently with the
+// RC-04-5 §9.4: two jumps plus target each prompt independently with the
 // jump i/n / target location. Rejecting jump 2 stops before the target is
 // prompted or dialed.
 bool RunTwoJumpVerifierOrderAndReject() {
@@ -614,7 +614,7 @@ bool g_nested_prompt_seen = false;
 bool g_nested_pending = false;
 std::size_t g_nested_deferred = 0;
 
-// stand in for a modal dialog that keeps pumping the owner's thread
+// AUD-16: stand in for a modal dialog that keeps pumping the owner's thread
 // messages. The queued host-key prompt must defer while this loop runs, even
 // across several 50 ms retry ticks, instead of nesting a second modal.
 sutty::ConnectionDialogResult NestedModalDialog(HWND hwnd,
@@ -691,7 +691,7 @@ bool RunPromptDeferredDuringModal() {
            closed;
 }
 
-// an allocation failure while accepting a host key must downgrade the
+// AUD-61: an allocation failure while accepting a host key must downgrade the
 // decision to rejection and stay inside the broker and window procedure.
 bool RunTrustAllocationFailure() {
     sutty::HostKeyPromptBroker broker;

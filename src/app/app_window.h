@@ -37,6 +37,7 @@
 #endif
 #include "session_worker.h"
 #include "session_tab.h"
+#include "shared_history.h"
 #include "shell_layout.h"
 #include "search_highlight.h"
 #include "paste_safety.h"
@@ -47,7 +48,7 @@
 
 namespace sutty {
 
-// grid-cell span used by the selection overlay. converts
+// P1-04c-3: grid-cell span used by the selection overlay. P1-07b converts
 // SelectionModel::ViewSpan into this visual geometry; it carries no anchor or
 // clipboard state.
 struct SelectionSpan {
@@ -56,7 +57,7 @@ struct SelectionSpan {
     unsigned column_count = 0;
 };
 
-// per-frame phase breakdown for the product paint path. This small
+// P3-06a-1: per-frame phase breakdown for the product paint path. This small
 // value is always present so test and production translation units agree on
 // AppWindow's layout; production never writes it and does not enable timing.
 struct PaintPhaseBreakdown {
@@ -72,7 +73,7 @@ struct PaintPhaseBreakdown {
     double gdi_text_ms = 0.0;
     double fallback_ms = 0.0;
     double total_ms = 0.0;
-    // Timing counters. Always present so test and production layouts
+    // P3-06b-2 audit counters. Always present so test and production layouts
     // agree; only the test-hook paint path updates them.
     unsigned text_runs = 0;
     unsigned text_glyphs = 0;
@@ -84,28 +85,28 @@ struct PaintPhaseBreakdown {
     unsigned text_non_blank_cells = 0;
 };
 
-// Minimal product window shell. owns native frame, sizing, minimum
-// track size and placeholder layout; adds the native menu and commands;
-// refreshes system DPI on WM_SETTINGCHANGE; connects the D2D
-// software target with the existing GDI text fallback; adds the fixed
-// cell grid, static cursor placeholder and row-level invalidation;
+// Minimal product window shell. P1-02b owns native frame, sizing, minimum
+// track size and placeholder layout; P1-02c adds the native menu and commands;
+// P1-02d refreshes system DPI on WM_SETTINGCHANGE; P1-03a-D connects the D2D
+// software target with the existing GDI text fallback; P1-03b adds the fixed
+// cell grid, static cursor placeholder and row-level invalidation; P1-04b-3
 // paints a static D2D text sample while leaving the GDI path cursor-only;
-// repaints the block-cursor cell with the cursor text colour;
-// paints semi-transparent selection spans under the text layer;
-// adds the menu-driven runtime font size and rebuild path;
-// raises a one-time missing-glyph prompt for Powerline PUA cells.
-// replaces the static body with a terminal ScreenSnapshot when one
+// P1-04c-2 repaints the block-cursor cell with the cursor text colour;
+// P1-04c-3 paints semi-transparent selection spans under the text layer;
+// P1-04d-1 adds the menu-driven runtime font size and rebuild path;
+// P1-04d-2 raises a one-time missing-glyph prompt for Powerline PUA cells.
+// P1-06a a-3 replaces the static body with a terminal ScreenSnapshot when one
 // is published; the static sample remains the no-snapshot fallback.
-// adds the single-session worker seam: notifications only wake the
+// P1-06b b-3 adds the single-session worker seam: notifications only wake the
 // UI, frames are gated by generation/grid, and WM_CLOSE stops the worker before
-// the HWND is destroyed. moves the observer to SessionTab so the
+// the HWND is destroyed. P2-01a-2 moves the observer to SessionTab so the
 // wake-up carries a stable tab id.
 class AppWindow final {
 public:
     explicit AppWindow(HINSTANCE instance);
     // Deterministic DPI for window geometry tests/probes; production uses
     // QuerySystem through the single-argument constructor. Setting
-    // enable_d2d=false exercises the GDI fallback path. accepts an
+    // enable_d2d=false exercises the GDI fallback path. P1-07b-4 accepts an
     // optional UI-thread clipboard; production injects Win32Clipboard while a
     // null implementation makes copy fail visibly in deterministic tests.
     AppWindow(HINSTANCE instance, win32::DpiMetrics dpi, bool enable_d2d = true,
@@ -141,8 +142,11 @@ public:
     // user-facing failure text when non-null.
     bool StartNewSessionFromDraft(ConnectionDraft draft,
                                   std::wstring* error_message = nullptr) noexcept;
+    // RC-06-6a: shared publish path for direct in-memory duplicate/redial.
+    bool StartNewSessionFromConfig(ssh::SshSessionConfig config,
+                                   std::wstring* error_message = nullptr) noexcept;
     int RunMessageLoop();
-    // a font-chain startup failure must be actionable, not a generic
+    // SUT-31: a font-chain startup failure must be actionable, not a generic
     // window-creation error. Empty when Create has not failed on startup.
     const wchar_t* startup_error() const noexcept { return startup_error_; }
 
@@ -173,13 +177,13 @@ public:
     unsigned grid_dirty_row_count() const noexcept { return grid_damage_.dirty_row_count(); }
     bool grid_damage_valid() const noexcept { return grid_damage_valid_; }
     bool SetCursorCell(unsigned row, unsigned col);
-    // consume an already constructed terminal snapshot. The
+    // P1-06a a-3: consume an already constructed terminal snapshot. The
     // snapshot must match the current grid; a mismatch leaves the previous
     // frame and cursor untouched. The window never retains a ScreenModel.
     bool SetScreenSnapshot(const terminal::ScreenSnapshot& snapshot,
                            terminal::TerminalError* error = nullptr) noexcept;
 
-    // a successful start appends a new SessionTab, makes it active and
+    // P2-01a-3: a successful start appends a new SessionTab, makes it active and
     // hands the worker to that tab. StartSession must run on the UI thread after
     // Create; connection/authentication failures are asynchronous and surface
     // through status text, while false means the worker could not be launched.
@@ -187,26 +191,26 @@ public:
                       session::SessionError* error = nullptr);
     bool session_active() const noexcept { return Session().worker != nullptr; }
 
-    // test seam type. Kept unconditional so the AppWindow object has
+    // P2-01a-4: test seam type. Kept unconditional so the AppWindow object has
     // the same layout in test and production translation units; the factory is
     // only set by tests and is null in production.
     using SessionWorkerFactoryForTesting = std::unique_ptr<session::SessionWorker> (*)(
         ssh::SshSessionConfig config, session::SessionObserver* observer);
-    // replace only the modal dialog. The production entry still owns
+    // P2-02b-1: replace only the modal dialog. The production entry still owns
     // tab creation, draft validation, worker creation and failure rollback.
     using ConnectionDialogFactoryForTesting = ConnectionDialogResult (*)(
         HWND owner, ConnectionDraft* draft);
-    // replace only the native host-key confirmation. Returning true
+    // P2-03a-2b: replace only the native host-key confirmation. Returning true
     // means "trust and connect"; the worker still waits for the answer through
     // HostKeyPromptBroker.
     using HostKeyPromptFactoryForTesting = bool (*)(
         HWND owner, const ssh::HostKeyInfo& host_key);
 
 #ifdef SUTTY_D2D_TEST_HOOKS
-    // inspect the registered copy accelerator without dispatching a
+    // P1-07b-4: inspect the registered copy accelerator without dispatching a
     // synthetic key through the production message loop.
     HACCEL accelerator_for_testing() const noexcept { return accelerator_; }
-    // exercise the message loop accelerator gate with a fabricated
+    // AUD-24: exercise the message loop accelerator gate with a fabricated
     // message without entering the blocking GetMessage loop.
     bool TranslateAcceleratorForTesting(MSG* message) {
         return TranslateAcceleratorMessage(message);
@@ -214,7 +218,7 @@ public:
     // Test-only: lets the window-level recovery test drive the owned renderer
     // into kUnavailable and observe the event-driven recovery.
     render::D2DRenderer& renderer_for_testing() noexcept { return renderer_; }
-    // inspect the owned font and the brush cache without
+    // SUT-22/SUT-23: inspect the owned font and the brush cache without
     // exposing either handle for mutation.
     HFONT text_font_for_testing() const noexcept { return text_font_; }
     int brush_cache_count_for_testing() const noexcept;
@@ -222,16 +226,16 @@ public:
     // be exercised without depending on WM_PAINT delivery.
     void layout_for_testing();
     void paint_gdi_for_testing(HDC dc);
-    // mark one or more rows dirty and invalidate only those rows so
+    // P3-06a-1: mark one or more rows dirty and invalidate only those rows so
     // the performance probe can measure the dirty-row scene without a full
     // window invalidation.
     bool mark_dirty_rows_for_testing(unsigned first_row, unsigned last_row) noexcept;
     PaintPhaseBreakdown last_paint_phase_breakdown_for_testing() const noexcept {
         return last_paint_phase_breakdown_;
     }
-    // proves one settings change produces at most one layout pass.
+    // SUT-26: proves one settings change produces at most one layout pass.
     unsigned layout_count_for_testing() const noexcept { return layout_count_; }
-    // observe the paint retry state without exposing the timer handle.
+    // P2-4: observe the paint retry state without exposing the timer handle.
     unsigned paint_retry_count_for_testing() const noexcept {
         return paint_retry_count_;
     }
@@ -241,7 +245,7 @@ public:
     bool paint_retry_timer_active_for_testing() const noexcept {
         return paint_retry_timer_active_;
     }
-    // system high-contrast is a process-wide setting. The test seam
+    // P3-05: system high-contrast is a process-wide setting. The test seam
     // proves the palette contract without mutating the developer's desktop,
     // while production refreshes the same flag on WM_SETTINGCHANGE.
     bool high_contrast_enabled_for_testing() const noexcept;
@@ -250,14 +254,14 @@ public:
     COLORREF high_contrast_default_ink_for_testing() const noexcept;
     COLORREF high_contrast_tab_for_testing() const noexcept;
     COLORREF high_contrast_status_for_testing() const noexcept;
-    // block-cursor text is rebuilt with the cursor text colour.
+    // P1-04c-2: block-cursor text is rebuilt with the cursor text colour.
     const render::TextSnapshot& text_snapshot_for_testing() const noexcept {
         return Session().text_snapshot;
     }
     bool has_screen_snapshot_for_testing() const noexcept {
         return Session().has_screen_snapshot;
     }
-    // expose the last accepted frame's DECSCNM flag without adding
+    // P3-04c-2: expose the last accepted frame's DECSCNM flag without adding
     // renderer state; the contract test owns the ScreenModel layer.
     bool screen_reverse_for_testing() const noexcept {
         return Session().last_frame != nullptr &&
@@ -284,7 +288,7 @@ public:
         }
         return -2;
     }
-    // diagnostic: distinguish a global DECSCNM cell from a cell that
+    // P3-04c-2 diagnostic: distinguish a global DECSCNM cell from a cell that
     // also carries SGR 7 (the two cancel for default colours).
     int screen_cell_reverse_for_testing(std::wstring_view needle) const noexcept {
         const auto* frame = Session().last_frame.get();
@@ -307,11 +311,11 @@ public:
         }
         return -2;
     }
-    // adjacent P2: make the next static-sample rebuild fail once so the
+    // SUT-29 adjacent P2: make the next static-sample rebuild fail once so the
     // WM_SIZE exception boundary can be exercised without changing production
     // object layout.
     void FailNextLayoutRebuildForTesting(bool fail) noexcept;
-    // CAND-02/: make the next GDI font-family copy fail once so the
+    // CAND-02/AUD-01b: make the next GDI font-family copy fail once so the
     // DPI rollback and constructor exception-boundary paths can be exercised
     // deterministically. Static so it can be armed before construction.
     static void FailNextGdiFontFamilyCopyForTesting() noexcept;
@@ -341,7 +345,7 @@ public:
             InvalidateCursorCell();
         }
     }
-    // observe the cursor phase and drive the timer without waiting for
+    // F-12: observe the cursor phase and drive the timer without waiting for
     // WM_TIMER, so a pixel test can prove both blink states deterministically.
     bool cursor_blink_timer_active_for_testing() const noexcept {
         return cursor_blink_timer_active_;
@@ -349,14 +353,14 @@ public:
     bool cursor_blink_on_for_testing() const noexcept { return cursor_blink_on_; }
     std::uint8_t cursor_shape_for_testing() const noexcept { return Session().cursor.shape; }
     bool AdvanceCursorBlinkForTesting() noexcept;
-    // visual spans only; no anchor/focus/absolute-row model.
+    // P1-04c-3: visual spans only; no anchor/focus/absolute-row model.
     void set_selection_spans_for_testing(std::vector<SelectionSpan> spans) noexcept {
         selection_spans_ = std::move(spans);
         if (hwnd_ != nullptr) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
     }
-    // rebuild the font chain with a deliberately style-poor chain so
+    // P1-04c-4: rebuild the font chain with a deliberately style-poor chain so
     // synthetic bold / upright italic can be exercised at the window layer.
     bool set_text_chain_families_for_testing(
         const std::vector<std::wstring>& families) {
@@ -371,7 +375,7 @@ public:
         }
         return true;
     }
-    // drive the runtime font-size rebuild and inspect its observable
+    // P1-04d-1: drive the runtime font-size rebuild and inspect its observable
     // state without exposing a production configuration API.
     float set_font_size_for_testing(float points);
     float font_size_points_for_testing() const noexcept { return font_points_; }
@@ -382,8 +386,9 @@ public:
         Session().connection_user = std::move(user);
         Session().connection_host = std::move(host);
         Session().connection_port = port;
+        BindSharedHistoryForPane(&Session());
     }
-    // give any pane (primary or extra) a deterministic display
+    // P4-07 P4-2: give any pane (primary or extra) a deterministic display
     // identity so title/status focus routing can be asserted without SSH.
     void set_pane_identity_for_testing(std::uint32_t pane_id,
                                        std::wstring title,
@@ -398,8 +403,9 @@ public:
         pane->connection_user = std::move(user);
         pane->connection_host = std::move(host);
         pane->connection_port = port;
+        BindSharedHistoryForPane(pane);
     }
-    // decide the foreground-only startup-failure prompt without
+    // P1-09a-2: decide the foreground-only startup-failure prompt without
     // creating a modal dialog, and keep the full notification path from
     // blocking a test on MessageBox.
     bool start_failure_prompt_allowed_for_testing(HWND foreground) const noexcept {
@@ -408,7 +414,7 @@ public:
     void set_start_failure_modal_suppressed_for_testing(bool suppressed) noexcept {
         suppress_modal_for_testing_ = suppressed;
     }
-    // the multi-line/control-character prompt is a real MessageBoxW
+    // P3-03b-2: the multi-line/control-character prompt is a real MessageBoxW
     // in production. Tests answer it through these seams instead of blocking
     // on a modal dialog; the answer defaults to "no" so an unconfigured test
     // fails closed rather than silently pasting.
@@ -446,7 +452,7 @@ public:
     unsigned left_click_count_for_testing() const noexcept {
         return left_click_sequence_.count();
     }
-    // the search strip is an AppWindow-owned overlay; tests can inspect
+    // P3-01d: the search strip is an AppWindow-owned overlay; tests can inspect
     // its open state and geometry without a worker-side search result.
     bool search_visible_for_testing() const noexcept { return search_visible_; }
     std::uint32_t search_pane_id_for_testing() const noexcept {
@@ -472,7 +478,7 @@ public:
     RECT search_previous_rect_for_testing() const noexcept;
     RECT search_next_rect_for_testing() const noexcept;
     RECT search_close_rect_for_testing() const noexcept;
-    // real-session smoke observes the async result and cached spans
+    // P3-01e-1: real-session smoke observes the async result and cached spans
     // without exposing the mutable match vector.
     std::size_t search_match_count_for_testing() const noexcept {
         return search_matches_.size();
@@ -482,7 +488,7 @@ public:
     }
     bool search_pending_for_testing() const noexcept { return search_pending_; }
     void RunSearchRequestForTesting() noexcept { StartSearchRequest(); }
-    // deterministic AppWindow search navigation/result contract checks.
+    // R-09: deterministic AppWindow search navigation/result contract checks.
     std::size_t search_current_index_for_testing() const noexcept {
         return search_current_index_;
     }
@@ -495,24 +501,24 @@ public:
     const std::wstring& search_error_for_testing() const noexcept {
         return search_error_;
     }
-    // deterministic allocation-failure seams for the two new paint/notify
+    // R-05: deterministic allocation-failure seams for the two new paint/notify
     // allocation sites.
     void OpenSearchForTesting(std::wstring query);
     void FailNextSearchTextBuildForTesting() noexcept {
         fail_next_search_text_build_for_testing_ = true;
     }
-    // force the UI-side result apply allocation to fail once.
+    // R-06: force the UI-side result apply allocation to fail once.
     void FailNextSearchResultApplyForTesting() noexcept {
         fail_next_search_result_apply_for_testing_ = true;
     }
-    // force the search query append allocation to fail once.
+    // AUD-03: force the search query append allocation to fail once.
     void FailNextSearchAppendForTesting() noexcept {
         fail_next_search_append_for_testing_ = true;
     }
-    // run the same mailbox drain used by the fallback timer without
+    // R-01: run the same mailbox drain used by the fallback timer without
     // waiting for a real 500 ms tick.
     void PollSessionMailboxForTesting() noexcept;
-    // the reveal request id must be zero once the search is closed.
+    // R-02: the reveal request id must be zero once the search is closed.
     std::uint64_t search_reveal_request_id_for_testing() const noexcept {
         return search_reveal_request_id_;
     }
@@ -529,23 +535,23 @@ public:
     bool missing_glyph_prompt_for_testing() const noexcept {
         return Session().missing_glyph_prompt;
     }
-    // inject a deterministic worker and observe the UI-side gate,
-    // input retry and close state without a real SSH connection.
+    // P1-06b b-3: inject a deterministic worker and observe the UI-side gate,
+    // input retry and close state without a real SSH connection. P2-01a-2
     // returns the active tab observer; calling it lazily creates the test tab.
     session::SessionObserver* session_observer_for_testing() noexcept;
-    // verify the production StartSession path without SSH. The factory
+    // P2-01a-4: verify the production StartSession path without SSH. The factory
     // receives the same observer pointer that would go to CreateSessionWorker.
     void SetSessionWorkerFactoryForTesting(
         SessionWorkerFactoryForTesting factory) noexcept {
         worker_factory_for_testing_ = factory;
     }
-    // tests use this to keep the `+` path synchronous and inspect
+    // P2-02b-1: tests use this to keep the `+` path synchronous and inspect
     // cancel/failure/validation outcomes without entering a modal loop.
     void SetConnectionDialogFactoryForTesting(
         ConnectionDialogFactoryForTesting factory) noexcept {
         connection_dialog_factory_for_testing_ = factory;
     }
-    // inspect the shared prompt gate without entering a modal loop.
+    // P2-03a-2b: inspect the shared prompt gate without entering a modal loop.
     void SetHostKeyPromptFactoryForTesting(
         HostKeyPromptFactoryForTesting factory) noexcept {
         host_key_prompt_factory_for_testing_ = factory;
@@ -600,36 +606,36 @@ public:
     // Create() has no active tab but the window object is still alive.
     void ClearActiveSessionForTesting() noexcept;
     HWND session_notify_target_for_testing(std::uint32_t id) const noexcept;
-    // inspect the tab-strip geometry and hit test. wires
+    // P2-01b-1: inspect the tab-strip geometry and hit test. P2-01b-2 wires
     // the same hit test to production click activation.
     RECT tab_strip_rect_for_testing() const noexcept;
     RECT tab_rect_for_testing(std::uint32_t id) const noexcept;
     std::wstring tab_title_for_testing(std::uint32_t id) const;
     std::uint32_t tab_at_point_for_testing(int x, int y) const noexcept;
-    // tab lifecycle seams. The production close path is also
+    // P2-01b-3: tab lifecycle seams. The production close path is also
     // exercised through the painted +/x hit rectangles.
     unsigned session_tab_count_for_testing() const noexcept;
     bool session_tab_closing_for_testing(std::uint32_t id) const noexcept;
     bool NewSessionTabForTesting() noexcept;
     bool RequestCloseSessionTabForTesting(std::uint32_t id) noexcept;
-    // drive the production confirm=true path; the action seam runs
+    // AUD-09: drive the production confirm=true path; the action seam runs
     // where the confirmation MessageBoxW would pump thread messages.
     bool RequestCloseSessionTabWithConfirmForTesting(std::uint32_t id) noexcept;
     void SetCloseConfirmationActionForTesting(
         std::function<void()> action) noexcept {
         close_confirmation_action_for_testing_ = std::move(action);
     }
-    // count only tabs that still own a worker, including
+    // P2-06c-1: count only tabs that still own a worker, including
     // read-only/failed/closing tabs until removal. Blank tabs do not count.
     std::size_t live_session_count_for_testing() const noexcept;
-    // overflow remains available for blank tabs. adds the
+    // P2-01b-5b overflow remains available for blank tabs. P2-06c-1 adds the
     // independent live-worker cap to this control.
     bool tab_new_enabled_for_testing() const noexcept;
     // Exercise scroll/overflow geometry beyond the product eight-tab cap.
     // Production never calls this; zero restores the product limit.
     void SetTabLimitForTesting(std::size_t limit) noexcept;
     RECT tab_new_rect_for_testing() const noexcept;
-    // inspect overflow without exposing the scroll cursor itself.
+    // P2-01b-5b: inspect overflow without exposing the scroll cursor itself.
     bool tab_strip_overflow_for_testing() const noexcept;
     std::size_t tab_strip_scroll_for_testing() const noexcept;
     std::size_t tab_strip_scroll_max_for_testing() const noexcept;
@@ -637,7 +643,7 @@ public:
     RECT tab_close_rect_for_testing(std::uint32_t id) const noexcept;
     bool tab_close_confirmation_required_for_testing(
         std::uint32_t id) const noexcept;
-    // inspect the tab context-menu routing without entering the
+    // P2-01b-4a: inspect the tab context-menu routing without entering the
     // native menu loop. The suppressed flag records the target and leaves
     // command execution to the direct test seams below.
     void set_tab_context_menu_suppressed_for_testing(bool suppress) noexcept {
@@ -649,7 +655,7 @@ public:
     unsigned tab_context_open_count_for_testing() const noexcept {
         return tab_context_open_count_for_testing_;
     }
-    // record the enabled state of "新建标签" even when the native
+    // P2-06c-1: record the enabled state of "新建标签" even when the native
     // menu loop is suppressed by the routing tests above.
     bool tab_context_new_enabled_for_testing() const noexcept {
         return tab_context_new_enabled_for_testing_;
@@ -658,7 +664,7 @@ public:
     bool CloseSessionTabsRightOfForTesting(std::uint32_t id) noexcept;
     void AdoptSessionWorkerForTesting(
         std::unique_ptr<session::SessionWorker> worker) noexcept;
-    // split-pane runtime seams. SplitPaneForTesting adds a real
+    // P4-07 P1-2: split-pane runtime seams. SplitPaneForTesting adds a real
     // SessionTab pane to the tab's TabGroup/PaneTree; focus_new_pane mirrors
     // the production split rule while tests may keep the primary pane focused
     // to exercise background-pane isolation within the active tab.
@@ -681,7 +687,7 @@ public:
         std::uint32_t tab_id) const noexcept;
     std::uint32_t pane_owner_tab_id_for_testing(
         std::uint32_t pane_id) const noexcept;
-    // inspect the computed per-pane geometry and dividers.
+    // P4-07 P2-1: inspect the computed per-pane geometry and dividers.
     RECT pane_rect_for_testing(std::uint32_t tab_id,
                                std::uint32_t pane_id) const noexcept;
     render::GridLayout pane_grid_for_testing(
@@ -694,6 +700,12 @@ public:
     bool history_path_cache_valid_for_testing() const noexcept {
         return history_path_cache_valid_;
     }
+    bool history_popup_auto_show_for_testing() const noexcept {
+        return history_popup_auto_show_;
+    }
+    bool alternate_scroll_wheel_enabled_for_testing() const noexcept {
+        return alternate_scroll_wheel_enabled_;
+    }
     std::size_t history_popup_count_for_testing() const noexcept;
     std::size_t history_popup_selected_for_testing() const noexcept;
     std::vector<std::wstring> history_popup_matches_for_testing() const;
@@ -703,6 +715,11 @@ public:
         std::size_t item_index) const noexcept;
     RECT pane_divider_rect_for_testing(std::uint32_t tab_id,
                                        std::size_t index) const noexcept;
+    bool pane_divider_drag_active_for_testing() const noexcept {
+        return divider_drag_active_;
+    }
+    bool pane_maximized_for_testing() const noexcept;
+    std::uint32_t pane_maximized_pane_id_for_testing() const noexcept;
     std::uint32_t active_focused_pane_id_for_testing() const noexcept;
     void set_pane_text_snapshot_for_testing(std::uint32_t pane_id,
                                             render::TextSnapshot snapshot) noexcept;
@@ -726,15 +743,15 @@ public:
     bool session_stop_pending_for_testing() const noexcept {
         return Session().stop_pending;
     }
-    // force the next retry timer arm to fail and observe whether
+    // P3-2/SUT-36: force the next retry timer arm to fail and observe whether
     // pending input is still presented as successfully scheduled.
     void FailNextInputRetryTimerForTesting() noexcept;
     bool input_retry_timer_active_for_testing() const noexcept {
         return Session().input_retry_timer_active;
     }
-    // force the next mailbox drain timer arm to fail.
+    // AUD-48: force the next mailbox drain timer arm to fail.
     void FailNextSessionDrainTimerForTesting() noexcept;
-    // force the next last-tab WM_CLOSE post to fail.
+    // FULL-04: force the next last-tab WM_CLOSE post to fail.
     void FailNextWindowClosePostForTesting() noexcept;
     bool session_drain_timer_active_for_testing() const noexcept {
         return session_drain_timer_active_;
@@ -742,7 +759,7 @@ public:
     bool session_drain_timer_failed_for_testing() const noexcept {
         return session_drain_timer_failed_;
     }
-    // observe and drive selection drag edge auto-scroll.
+    // AUD-46: observe and drive selection drag edge auto-scroll.
     bool selection_auto_scroll_active_for_testing() const noexcept {
         return selection_auto_scroll_timer_active_;
     }
@@ -752,7 +769,7 @@ public:
     void PollCloseTimerForTesting() noexcept {
         PollCloseTimer(hwnd_);
     }
-    // 12: window-level timer ownership, independent of the active tab.
+    // AUD-11/12: window-level timer ownership, independent of the active tab.
     bool session_stop_timer_active_for_testing() const noexcept {
         return session_close_timer_active_;
     }
@@ -762,7 +779,7 @@ public:
     const std::string& pending_input_for_testing() const noexcept {
         return Session().pending_input;
     }
-    // observe the local composition state without exposing the
+    // P1-08a: observe the local composition state without exposing the
     // backend or the IME string outside the test seam.
     bool ime_active_for_testing() const noexcept { return ime_active_; }
     bool ime_result_pending_for_testing() const noexcept {
@@ -774,7 +791,7 @@ public:
     const std::wstring& ime_text_for_testing() const noexcept {
         return ime_text_;
     }
-    // the overlay layout is pure local state; tests can inspect its
+    // P1-08b: the overlay layout is pure local state; tests can inspect its
     // cells and caret without painting or reading pixels.
     const CompositionLayout& ime_layout_for_testing() const noexcept {
         return ime_layout_;
@@ -795,7 +812,7 @@ public:
     bool ime_candidate_window_failed_for_testing() const noexcept {
         return ime_candidate_window_failed_;
     }
-    // observe the pty grid accepted by the worker and the newest
+    // P1-06b b-4: observe the pty grid accepted by the worker and the newest
     // frame generation applied by the UI-side gate.
     unsigned session_grid_columns_for_testing() const noexcept {
         return Session().grid_columns;
@@ -806,7 +823,7 @@ public:
     std::uint64_t session_frame_generation_for_testing() const noexcept {
         return Session().frame_gate.last_generation();
     }
-    // observe the consumed scroll range and the UI's latest target.
+    // P1-07a-2: observe the consumed scroll range and the UI's latest target.
     int scroll_max_offset_for_testing() const noexcept {
         return Session().scroll_max_offset;
     }
@@ -858,7 +875,7 @@ public:
         Session().modifiers_forced = false;
         Session().alt_forced = false;
     }
-    // deterministic tmux mode/probe observation seams.
+    // RC-05-2: deterministic tmux mode/probe observation seams.
     bool tmux_compat_enabled_for_pane_for_testing(
         std::uint32_t pane_id) const noexcept;
     bool tmux_probe_has_result_for_pane_for_testing(
@@ -898,7 +915,7 @@ public:
 
 private:
     struct TabPaneSet;
-    // one visible pane viewport for the active tab.
+    // P4-07 P2-2: one visible pane viewport for the active tab.
     struct PaneRenderView {
         SessionTab* pane = nullptr;
         const render::GridLayout* grid = nullptr;
@@ -915,7 +932,7 @@ private:
     LRESULT HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
     void UpdateLayout(HWND hwnd);
     void UpdateGridLayout();
-    // per-tab pane geometry and active-tab worker resize fan-out.
+    // P4-07 P2-1: per-tab pane geometry and active-tab worker resize fan-out.
     unsigned LayoutCellWidth() const noexcept;
     unsigned LayoutCellHeight() const noexcept;
     bool RebuildPaneLayoutForSet(TabPaneSet* set,
@@ -923,7 +940,7 @@ private:
                                  unsigned cell_height);
     void RebuildAllPaneLayouts(unsigned cell_width, unsigned cell_height);
     void RefreshActivePaneGridFromLayout() noexcept;
-    // global reflow keeps per-pane view state aligned with each
+    // P4-07 P3-3: global reflow keeps per-pane view state aligned with each
     // pane's own grid and clears stale glyph prompts across hidden panes too.
     bool PaneViewMatchesGrid(const SessionTab& pane,
                              const render::GridLayout& grid) const noexcept;
@@ -938,7 +955,7 @@ private:
     const SessionTab* TabFocusPane(const SessionTab& tab) const noexcept;
     SessionTab* SearchTargetPane() noexcept;
     const SessionTab* SearchTargetPane() const noexcept;
-    // focus transfer between panes of the active tab. Returns false
+    // P4-07 P3-1: focus transfer between panes of the active tab. Returns false
     // when the pane does not belong to the active tab or is already focused.
     bool SetFocusedPane(std::uint32_t pane_id) noexcept;
     SessionTab* PaneAtClientPoint(int x, int y) noexcept;
@@ -951,7 +968,7 @@ private:
     std::vector<SelectionSpan> BuildSelectionSpansForPane(
         const SessionTab& pane, const render::GridLayout& grid) const;
     bool AnyActivePaneMissingGlyph() const noexcept;
-    // adjacent P2: WM_SIZE allocation failure falls back to an empty,
+    // SUT-29 adjacent P2: WM_SIZE allocation failure falls back to an empty,
     // invalid grid instead of unwinding through the window procedure.
     void ResetLayoutAfterFailure() noexcept;
     void ClampCursorToGrid();
@@ -959,7 +976,7 @@ private:
     void InvalidateShellTextAreas();
     void SyncRendererSize(HWND hwnd);
     void RecoverD2D(HWND hwnd);
-    // pty geometry follows the current grid. The gate is
+    // P1-06b b-3/F-06: pty geometry follows the current grid. The gate is
     // reset only after PostResize accepts (queues) the geometry, so an
     // old-size frame can never win. A later local ScreenModel resize failure
     // is terminal in the worker, so this gate never waits forever on a frame
@@ -968,17 +985,17 @@ private:
     void HandleSessionNotification(HWND hwnd,
                                    session::SessionNotification notification,
                                    std::uint32_t tab_id);
-    // the worker can publish a frame/status/search result after its
+    // R-01: the worker can publish a frame/status/search result after its
     // PostMessage wake-up failed. This low-frequency drain closes that gap
     // without relying on a future output event.
     void PollSessionMailbox(HWND hwnd) noexcept;
-    // a background tab still owns its terminal state. Update only
+    // P2-02b-2: a background tab still owns its terminal state. Update only
     // that tab's read-only/input flags; never touch the active view or UI.
     // Returns true when the pane reached a clean remote exit and the caller
     // should close that pane (or its tab when it is the last pane).
     bool UpdateBackgroundSessionStatus(SessionTab* tab) noexcept;
     void DrainSessionFrame();
-    // active-tab extra panes receive frames and status through
+    // P4-07 P3-1: active-tab extra panes receive frames and status through
     // their own pane path without stealing focus or touching the primary grid.
     void DrainSessionFrameForPane(SessionTab* pane);
     bool SetScreenSnapshotForPane(
@@ -1006,14 +1023,23 @@ private:
     void HandleCdDirectoryReadyForPane(SessionTab* pane) noexcept;
     bool HistoryPopupHasPathItems() const noexcept;
     std::wstring BuildHistoryPopupHeader() const;
+    bool BuildCdParseForPane(SessionTab* pane, std::wstring_view line,
+                             std::size_t cursor_codepoint_index,
+                             app::CdPathParseResult* parse) const noexcept;
+    void ShowCommandSuggestionsForFocusedPane();
+    void ToggleHistoryPopupAutoShow();
+    void ToggleAlternateScrollWheel();
     void ResetHistoryRecall() noexcept;
     bool HistoryRecallActiveForPane(const SessionTab* pane) const noexcept;
     void RefreshHistoryRecallForPane(SessionTab* pane) noexcept;
     bool ApplyHistoryRecallLine(SessionTab* pane, std::wstring_view command);
+    bool QueueHistoryLineReplacement(SessionTab* pane,
+                                     const std::string& encoded);
+    void RefreshHistoryStateAfterLineEdit(SessionTab* pane) noexcept;
     void SyncHistoryPopupForPane(SessionTab* pane) noexcept;
     void TrackSessionHistoryText(SessionTab* pane,
                                  std::wstring_view text) noexcept;
-    // per-pane tmux compatibility mode, read-only probe scheduling
+    // RC-05-2: per-pane tmux compatibility mode, read-only probe scheduling
     // and the frozen allow_shell_assist gate.
     ULONGLONG TmuxProbeNowMs() const noexcept;
     bool TmuxProbeEligibleForPane(const SessionTab& pane) const noexcept;
@@ -1035,11 +1061,27 @@ private:
     void ToggleTmuxCompatForFocusedPane(HWND hwnd) noexcept;
     void AppendTmuxCompatStatus(wchar_t* buffer, std::size_t size) const noexcept;
     bool TmuxCompatCheckedForFocusedPane() const noexcept;
+    // RC-06-4: tmux alternate-screen pointer paths (Ctrl+left local cursor
+    // positioning and local visible-snapshot selection/copy).
+    bool TmuxAltScreenForPane(const SessionTab& pane) const noexcept;
+    bool TmuxAltPositioningBaseAllowedForPane(
+        const SessionTab& pane) const noexcept;
+    bool TmuxAltPlainClickPositioningAllowedForPane(
+        const SessionTab& pane) const noexcept;
+    bool TmuxCtrlClickPositioningAllowedForPane(
+        const SessionTab& pane) const noexcept;
+    bool BeginTmuxCtrlClickPositioning(int x, int y);
+    void ClearTmuxCtrlClickGesture() noexcept;
+    void ArmCommandClick(SessionTab* pane, int x, int y,
+                         bool bypass_mouse_mode) noexcept;
     // Remote shell history: loaded once when a pane enters kRunning and again
     // after every reconnect; a failed or unsupported query silently degrades
     // to the current-session history.
     void RequestRemoteHistoryForPane(SessionTab* pane) noexcept;
     void ClearRemoteHistoryForPane(SessionTab* pane) noexcept;
+    // RC-06-3: bind/unbind this pane's command history to the window-owned
+    // in-memory shared store using its connection user/host/port.
+    void BindSharedHistoryForPane(SessionTab* pane) noexcept;
     void HandleRemoteHistoryReadyForPane(SessionTab* pane) noexcept;
     bool HistoryPopupActive() const noexcept;
     bool TryHandleHistoryRecallKey(WPARAM key);
@@ -1074,17 +1116,17 @@ private:
     void PaintD2DHistoryPopup();
     void PaintGdiHistoryPopupBackground(HDC dc);
     void PaintHistoryPopupText(HDC dc);
-    // Alt+letter Meta input is ESC followed by the character as UTF-8.
+    // AUD-25: Alt+letter Meta input is ESC followed by the character as UTF-8.
     void HandleSessionAltChar(wchar_t codepoint);
-    // Ctrl+Plus/Minus are app shortcuts, not terminal input.
+    // P3-05: Ctrl+Plus/Minus are app shortcuts, not terminal input.
     bool HandleFontShortcut(HWND hwnd, WPARAM key);
-    // focus-scoped hotkey fallback for IMEs that consume the key before
+    // P3-05: focus-scoped hotkey fallback for IMEs that consume the key before
     // WM_KEYDOWN (observed with Microsoft Pinyin and Ctrl+Minus).
     void RegisterFontHotkeys(HWND hwnd);
     void UnregisterFontHotkeys(HWND hwnd);
     bool HandleFontHotkey(HWND hwnd, int hotkey_id);
-    // local IME composition state. Only GCS_RESULTSTR is committed;
-    // adds the pure overlay layout and D2D paint pass.
+    // P1-08a: local IME composition state. Only GCS_RESULTSTR is committed;
+    // P1-08b adds the pure overlay layout and D2D paint pass.
     ImeReadResult ReadImeText(DWORD attribute, std::wstring* text) noexcept;
     void ReadImeCursor(std::size_t* cursor) noexcept;
     bool RebuildImeLayout() noexcept;
@@ -1097,7 +1139,7 @@ private:
     void UpdateImeWindowPositionStatus() noexcept;
     bool CommitImeResult() noexcept;
     void CancelImeComposition() noexcept;
-    // wheel and scroll-key entry points. `HandleSessionWheel`
+    // P1-07a-2: wheel and scroll-key entry points. `HandleSessionWheel`
     // returns true when the message belongs to the terminal and was consumed.
     bool HandleSessionWheel(int delta, bool control_pressed);
     bool HandleSessionScrollKeyDown(WPARAM key);
@@ -1119,14 +1161,14 @@ private:
     void ApplyFrameScrollStateForPane(
         SessionTab* pane, const session::FrameSnapshot& frame) noexcept;
     void ResetScrollState() noexcept;
-    // the scrollbar is hit-tested before any selection path.
+    // P1-07a-3: the scrollbar is hit-tested before any selection path.
     bool HandleScrollbarMouseDown(WPARAM button_down_message, int x, int y);
     bool HandleScrollbarMouseMove(int x, int y);
     void EndScrollbarDrag() noexcept;
     void ResetScrollbarDrag() noexcept;
     void CancelScrollbarDrag() noexcept;
     app::ScrollbarGeometry CurrentScrollbarGeometry() const noexcept;
-    // remote mouse reporting. The scrollbar and active local selection
+    // F-04: remote mouse reporting. The scrollbar and active local selection
     // always win; Shift (or Alt+left for block selection) overrides reporting
     // so local selection stays available.
     bool RemoteMouseReportingAllowed() const noexcept;
@@ -1137,7 +1179,7 @@ private:
     bool HandleRemoteMouseWheel(WPARAM wparam, LPARAM lparam);
     void ReleaseRemoteMouse() noexcept;
     void ResetRemoteMouseState() noexcept;
-    // absolute-line selection anchored from grid hit-testing. The
+    // P1-07b-3: absolute-line selection anchored from grid hit-testing. The
     // scrollbar must be tested first; these helpers never touch the clipboard.
     bool HandleSelectionMouseDown(int x, int y);
     bool HandleSelectionMouseMove(int x, int y);
@@ -1145,7 +1187,8 @@ private:
     // editor cursor with plain Left/Right keys, matching normal text editors.
     // Alt+left drag block selection remains unchanged.
     bool TryCompleteCommandClick(SessionTab* pane, int x, int y);
-    bool TryMoveCommandLineCursorAt(int x, int y);
+    bool TryMoveCommandLineCursorAt(int x, int y,
+                                    bool bypass_mouse_mode = false);
     void ResetCommandClick() noexcept;
     void CancelCommandClickIfDragged(int x, int y) noexcept;
     void UpdateSelectionAutoScroll(int x, int y, int dy) noexcept;
@@ -1162,7 +1205,7 @@ private:
     void ClearSelectionForPane(SessionTab* pane) noexcept;
     void RefreshSelectionSpans() noexcept;
     void RefreshSearchSpans() noexcept;
-    // in-window search strip. The query is entered on the UI thread and
+    // P3-01d: in-window search strip. The query is entered on the UI thread and
     // sent through SessionWorker::PostSearch; only the latest request id is
     // accepted when results arrive.
     struct SearchBarGeometry {
@@ -1178,7 +1221,7 @@ private:
     RECT SearchInputInnerRect(const SearchBarGeometry& geometry) const noexcept;
     int SearchTextScrollOffset(HDC dc, int available_width) const noexcept;
     bool SearchShortcutPressed(WPARAM key) const noexcept;
-    // while the search strip is visible the accelerator table must not
+    // AUD-24: while the search strip is visible the accelerator table must not
     // reach the session; the paste shortcut is routed into the query instead.
     bool PasteShortcutPressed(WPARAM key) const noexcept;
     bool TranslateAcceleratorMessage(MSG* message);
@@ -1211,17 +1254,17 @@ private:
     void HandleRevealReady() noexcept;
     void MoveSearchMatch(int direction);
     void InvalidateSearchBar();
-    // copy the current absolute range through the worker and write
+    // P1-07b-4: copy the current absolute range through the worker and write
     // UTF-16 text (with CRLF) through the UI-thread clipboard boundary.
     void CopySelectionToClipboard();
-    // read CF_UNICODETEXT, normalize it to terminal input, and queue
+    // P1-07c-2: read CF_UNICODETEXT, normalize it to terminal input, and queue
     // the whole paste or reject it without partial writes.
     void PasteFromClipboard();
     void SetEditStatus(std::wstring_view message) noexcept;
     void ClearEditStatus() noexcept;
     void RefreshSelectionMenuState() noexcept;
     bool SelectionAllowed() const noexcept;
-    // raw grid hit-testing is shared by selection and tmux shell
+    // RC-05-4: raw grid hit-testing is shared by selection and tmux shell
     // cursor positioning; SelectionAllowed stays the selection-only gate.
     bool HitTestGridCellRaw(int x, int y, bool clamp_to_grid,
                             terminal::TextPoint* point) const noexcept;
@@ -1244,7 +1287,7 @@ private:
     InputFlushResult FlushPendingInput(SessionTab* tab);
     void BeginSessionStop(HWND hwnd, bool close_after_stop);
     void FinishSessionStop(HWND hwnd, SessionTab* tab);
-    // close fallbacks must share one deadline. Waiting per worker
+    // AUD-06: close fallbacks must share one deadline. Waiting per worker
     // multiplies the UI stall by the number of tabs.
     void WaitForAllStoppedShared(unsigned timeout_ms) noexcept;
     void WaitForClosingStoppedShared(unsigned timeout_ms) noexcept;
@@ -1253,27 +1296,27 @@ private:
     void ClearTextSnapshotForPendingFrame() noexcept;
     void InvalidateStatusBar();
     bool SessionInputAllowed() const noexcept;
-    // terminal disconnect/failure without a user stop enters a
+    // P1-09a-3: terminal disconnect/failure without a user stop enters a
     // read-only view: input and IME stop, the cursor hides, and selection/copy
     // keep working against the last accepted frame.
     void BeginReadOnlySession(HWND hwnd);
     void ApplyMinimumSize(HWND hwnd, MINMAXINFO* info) const;
     // Returns true only when the system DPI actually changed; callers use it to
-    // decide whether a renderer recovery attempt is warranted.
+    // decide whether a renderer recovery attempt is warranted (SUT-19).
     bool RefreshDpi(HWND hwnd);
-    // returns true only when the high-contrast bit changed.
+    // P3-05: returns true only when the high-contrast bit changed.
     bool RefreshHighContrast();
     void OnPaint(HWND hwnd);
-    // explain why the font chain cannot establish terminal metrics.
+    // SUT-31: explain why the font chain cannot establish terminal metrics.
     void FormatStartupFontError() noexcept;
-    // after a failed paint, retry immediately once, then use a bounded
+    // P2-4: after a failed paint, retry immediately once, then use a bounded
     // exponential timer so persistent OOM cannot spin inside WM_PAINT.
     void SchedulePaintRetry(HWND hwnd);
     void ResetPaintRetry(HWND hwnd) noexcept;
     void PaintD2DShell();
-    // tab-strip model, background polish and hit testing. Text is
-    // painted by PaintText after the D2D frame; click activation is.
-    // stack capacity for one paint/hit-test pass, not the product tab
+    // P2-01b-1: tab-strip model, background polish and hit testing. Text is
+    // painted by PaintText after the D2D frame; click activation is P2-01b-2.
+    // P2-01b-5b: stack capacity for one paint/hit-test pass, not the product tab
     // cap. The product allows at most eight tabs; a narrow window can still
     // overflow and uses the scroll cursor.
     static constexpr std::size_t kMaxSessionTabs = 8;
@@ -1316,11 +1359,11 @@ private:
     bool HandleTabStripMouseDown(HWND hwnd, int x, int y) noexcept;
     void PaintD2DTabStrip();
     void PaintGdiTabStrip(HDC dc);
-    // new/close tab lifecycle. Closing is asynchronous for tabs
+    // P2-01b-3: new/close tab lifecycle. Closing is asynchronous for tabs
     // that own a worker; the tab stays owned by tabs_ until the worker reaches
     // a terminal state.
     bool NewSessionTab() noexcept;
-    // +, tab context menu and File > New Session collect
+    // P2-02b-1 / P4-07 P4-2: +, tab context menu and File > New Session collect
     // connection information first and publish a new tab only after the dialog
     // is accepted and the session worker starts successfully. Cancel, dialog
     // failure, draft validation failure, allocation failure or synchronous
@@ -1336,15 +1379,15 @@ private:
     bool StartSessionOnTab(SessionTab* tab, ssh::SshSessionConfig config,
                            bool rollback_on_start_failure,
                            session::SessionError* error);
-    // attach the AppWindow trust/prompt bridge to the worker's
-    // endpoints when no explicit verifier is supplied. attaches both
+    // P2-03a-2b: attach the AppWindow trust/prompt bridge to the worker's
+    // endpoints when no explicit verifier is supplied. P2-05a-1 attaches both
     // the target and enabled jump endpoint so each hop keeps its own host key.
     bool AttachHostKeyVerifier(ssh::SshSessionConfig* config,
                                std::uint32_t tab_id);
     void HandleHostKeyPrompt(HWND hwnd, std::uint64_t request_id,
                              std::uint32_t tab_id);
     void CancelHostKeyPromptForTab(std::uint32_t tab_id) noexcept;
-    // prompts arriving inside another modal loop wait on this queue
+    // AUD-16: prompts arriving inside another modal loop wait on this queue
     // instead of nesting; the broker waiter keeps waiting on its worker.
     void DeferHostKeyPrompt(std::uint64_t request_id,
                             std::uint32_t tab_id) noexcept;
@@ -1354,22 +1397,47 @@ private:
         unsigned columns, unsigned rows, bool rollback_on_start_failure,
         session::SessionError* error);
     void ResetSessionTabToBlank(SessionTab* tab) noexcept;
-    // replaces the former window-wide single-session gate with a per-tab gate.
-    // replaced the hard cap with overflow scrolling. The product
+    // P2-02b-2 replaces the former window-wide single-session gate with a per-tab gate.
+    // P2-01b-5b replaced the b-5a hard cap with overflow scrolling. The product
     // now caps the tab collection at eight again; this predicate also guards
     // window lifetime and close state.
     bool CanCreateSessionTab() const noexcept;
-    // a new connection needs both a valid window and a free live
+    // P2-06c-1: a new connection needs both a valid window and a free live
     // worker slot. Blank tabs remain governed by CanCreateSessionTab().
     std::size_t LiveSessionCount() const noexcept;
     bool CanStartNewSession() const noexcept;
-    // split/close commands are window-level and disabled at the
+    // P4-07 P4-1: split/close commands are window-level and disabled at the
     // 4-pane limit or when the requested direction would exceed two columns /
     // two rows, while a tab is closing, or during a modal dialog.
     bool CanSplitActivePane(SplitDirection direction) const noexcept;
     bool CanCloseActivePane() const noexcept;
     bool StartSplitPaneFromDialog(SplitDirection direction,
-                                  bool* canceled = nullptr) noexcept;
+                                  bool* canceled = nullptr,
+                                  ConnectionDraft initial_draft = ConnectionDraft{}) noexcept;
+    bool StartSplitPaneFromConfig(SplitDirection direction,
+                                  std::uint32_t target_tab_id,
+                                  std::uint32_t target_focus_id,
+                                  ssh::SshSessionConfig config) noexcept;
+    // RC-06-6a: duplicate the focused pane's in-memory connection. Uses
+    // retained credentials directly when complete; otherwise opens a prefilled
+    // connection dialog. No configuration or secret is persisted.
+    bool CanDuplicateConnection() const noexcept;
+    bool CanDuplicateConnectionSplit(SplitDirection direction) const noexcept;
+    bool CopyFocusedConnectionForDuplicate(ssh::SshSessionConfig* config,
+                                           ConnectionDraft* prefill) noexcept;
+    bool DuplicateFocusedConnectionNewTab() noexcept;
+    bool DuplicateFocusedConnectionSplit(SplitDirection direction) noexcept;
+    // RC-06-6b: pane maximize/restore and divider drag.
+    bool CanTogglePaneMaximize() const noexcept;
+    bool TogglePaneMaximize() noexcept;
+    void ApplyPaneLayoutAfterMaximizeChange() noexcept;
+    // CR25-I1: update per-pane hidden flags for the active tab and request a
+    // full repaint for every pane that becomes visible again.
+    void RefreshActivePaneLayoutVisibility() noexcept;
+    const PaneDividerInfo* ActiveDividerAtPoint(int x, int y) const noexcept;
+    bool BeginDividerDrag(int x, int y) noexcept;
+    void UpdateDividerDrag(int x, int y) noexcept;
+    void EndDividerDrag() noexcept;
     bool CloseFocusedPane() noexcept;
     // Normal shell exit/logout closes only that pane, or its whole tab when it
     // was the last pane. Abnormal disconnects stay on the read-only path.
@@ -1393,20 +1461,21 @@ private:
                                 bool confirm) noexcept;
     bool ConfirmCloseSessionTabs(HWND hwnd, const SessionTab* const* tabs,
                                  std::size_t count) const noexcept;
-    // production prompt for multi-line/control-character pastes.
+    // P3-03b-2: production prompt for multi-line/control-character pastes.
     // Returns true when the paste may proceed.
     bool ConfirmPasteSafety(const app::PasteSafetyInfo& info,
                             bool bracketed_paste) noexcept;
     std::size_t CountVisibleSessionTabsRightOf(std::uint32_t id) const noexcept;
     SessionTab* FindSessionTab(std::uint32_t id) noexcept;
     const SessionTab* FindSessionTab(std::uint32_t id) const noexcept;
-    // runtime split pane group owned by a tab. The primary pane
+    // P4-07 P1-2: runtime split pane group owned by a tab. The primary pane
     // remains the SessionTab stored in tabs_ (its id is the stable tab id);
     // extra panes carry globally unique pane ids and independent workers.
     struct TabPaneSet {
         SessionTab* primary = nullptr;
         std::unique_ptr<TabGroup> group;
         std::vector<std::unique_ptr<SessionTab>> extra_panes;
+        std::uint32_t maximized_pane_id = 0;
         PaneLayout pane_layout;
 
         SessionTab* FindPane(std::uint32_t pane_id) noexcept;
@@ -1429,7 +1498,7 @@ private:
     void PollCloseTimer(HWND hwnd) noexcept;
     void PollClosingTabs(HWND hwnd) noexcept;
     void ContinueWindowCloseFallback(HWND hwnd) noexcept;
-    // 12: one window-owned timer per concern polls every tab; the sync
+    // AUD-11/12: one window-owned timer per concern polls every tab; the sync
     // helpers arm it while any tab has demand and kill it when none does.
     void PollSessionStop(HWND hwnd) noexcept;
     void PollInputRetry(HWND hwnd) noexcept;
@@ -1437,40 +1506,42 @@ private:
     void SyncInputRetryTimer(HWND hwnd) noexcept;
     void BeginWindowClose(HWND hwnd) noexcept;
     void PollWindowClose(HWND hwnd) noexcept;
-    // active switching keeps snapshot/cursor/selection with the tab.
+    // P2-01b-2: active switching keeps snapshot/cursor/selection with the tab.
     // The pointer overload is also used by StartSession and test preparation so
     // every active change goes through one view-restore point.
     bool ActivateSessionTab(std::uint32_t id) noexcept;
     bool SetActiveSessionTab(SessionTab* target) noexcept;
     bool ActivateTabAtPoint(HWND hwnd, int x, int y) noexcept;
     void RestoreActiveTabView() noexcept;
+    // Returns true when the active tab's snapshot can be kept; a hidden
+    // primary pane (extra pane maximized) counts as matching.
     bool ActiveTabViewMatchesGrid() const noexcept;
-    // selection is a background overlay, painted before glyphs so the
+    // P1-04c-3: selection is a background overlay, painted before glyphs so the
     // text keeps its own colour and stays crisp.
     void PaintD2DSelection(const render::GridLayout& grid,
                            const std::vector<SelectionSpan>& spans);
-    // visible search matches use a translucent background; the
+    // P3-01d-2: visible search matches use a translucent background; the
     // current match gets a stronger fill. Both stay below glyphs.
     void PaintD2DSearch(const render::GridLayout& grid,
                         const std::vector<SearchHighlightSpan>& spans);
-    // overlay track/thumb, painted after text so it can cover the
+    // P1-07a-3: overlay track/thumb, painted after text so it can cover the
     // last column without changing the grid or pty width.
     void PaintD2DScrollbar(const SessionTab& pane,
                            const render::GridLayout& grid);
-    // build the text layer once per frame so its cell backgrounds
+    // P3-04b-1: build the text layer once per frame so its cell backgrounds
     // can be painted before selection/search overlays. `built` stays false
     // when there is nothing to draw (or the build rejected the snapshot).
     bool PrepareD2DText(const SessionTab& pane,
                         const render::GridLayout& grid,
                         render::TextRunBuildResult* out, bool* built) noexcept;
     void PaintD2DBackgrounds(const render::TextRunBuildResult& built) noexcept;
-    // local composition overlay; paints an opaque background, the
+    // P1-08b: local composition overlay; paints an opaque background, the
     // composed clusters and the composition caret. It never touches the active tab's text_snapshot.
     bool PaintD2DComposition(const render::GridLayout& grid) noexcept;
-    // shared glyph/decoration/tofu pass used by both the normal text
+    // P1-04c-2: shared glyph/decoration/tofu pass used by both the normal text
     // layer and the cursor-cell repaint.
     void DrawD2DTextBuild(const render::TextRunBuildResult& built);
-    // rebuild one cursor cell with the cursor text colour. Returns
+    // P1-04c-2: rebuild one cursor cell with the cursor text colour. Returns
     // false when the cell has no repaintable glyph (empty/wide tail/out of range).
     bool BuildD2DCursorText(const SessionTab& pane,
                             const render::GridLayout& grid,
@@ -1480,7 +1551,7 @@ private:
     void PaintGdiShell(HDC dc, const RECT& client);
     // Returns false when any pane had to be skipped (for example SaveDC or
     // IntersectClipRect failed under GDI resource exhaustion), so the caller
-    // can keep the damage dirty and schedule a retry.
+    // can keep the damage dirty and schedule a retry (AUD-89).
     bool PaintGdiGrid(HDC dc);
     void PaintGdiBackgrounds(HDC dc, const SessionTab& pane,
                              const render::GridLayout& grid);
@@ -1495,7 +1566,7 @@ private:
     void PaintGdiCursor(HDC dc, const SessionTab& pane,
                         const render::GridLayout& grid);
     void PaintText(HDC dc);
-    // the cursor blink phase is UI state; the remote controls only the
+    // F-12: the cursor blink phase is UI state; the remote controls only the
     // blink flag and shape. The timer exists only while the window has focus
     // and an accepted terminal frame, so an unfocused terminal stays solid.
     bool CursorBlinkEligible() const noexcept;
@@ -1505,26 +1576,26 @@ private:
     // The pre-connect tab is intentionally empty: no phase labels or rendering
     // samples. Rows are sized for cursor/layout but every cell stays blank.
     void RebuildEmptyTextSnapshot();
-    // fixed-colour GDI brushes are cached for the window lifetime
+    // SUT-23: fixed-colour GDI brushes are cached for the window lifetime
     // instead of being created and destroyed per rectangle.
     void FillRectColor(HDC dc, const RECT& rect, COLORREF color);
     HBRUSH BrushFor(COLORREF color);
     void ReleaseBrushes();
-    // shell labels use a font owned by the window, derived from
+    // SUT-22: shell labels use a font owned by the window, derived from
     // DEFAULT_GUI_FONT and scaled from the system DPI to this window's DPI.
     void RebuildTextFont();
-    // DWrite cell metrics replace the placeholder when the font
+    // P1-04a: DWrite cell metrics replace the P1-03 placeholder when the font
     // chain is ready; the placeholder remains the explicit fallback.
     void RebuildCellMetrics();
-    // fixed-pitch GDI body font derived from the current cell metrics.
+    // F-05: fixed-pitch GDI body font derived from the current cell metrics.
     void RebuildGdiGridFont();
-    // menu font-size entry. The rebuild order is intentionally fixed:
+    // P1-04d-1: menu font-size entry. The rebuild order is intentionally fixed:
     // clamp -> clear glyph cache -> metrics -> layout -> cursor clamp -> clear
     // visual selection -> invalidate.
     void SetFontSizePoints(float points);
     void FormatStatusText(wchar_t* buffer, std::size_t size) const noexcept;
     std::wstring BuildStatusText() const;
-    // startup-failure dialogs are modal and steal focus, so they are
+    // P1-09a-2: startup-failure dialogs are modal and steal focus, so they are
     // only allowed while this window is foreground and only once per session.
     bool StartFailurePromptAllowed(HWND foreground) const noexcept;
     void MaybePromptStartFailure(HWND hwnd,
@@ -1552,7 +1623,7 @@ private:
     render::GridDamage grid_damage_;
     PaintPhaseBreakdown last_paint_phase_breakdown_{};
     bool grid_damage_valid_ = true;
-    // phase starts solid; the timer is armed only while the focused
+    // F-12: phase starts solid; the timer is armed only while the focused
     // window has an accepted terminal frame and the remote blink flag is set.
     // The cursor/snapshot/selection themselves live in the active SessionTab.
     bool cursor_blink_on_ = true;
@@ -1569,7 +1640,7 @@ private:
     bool session_drain_timer_active_ = false;
     bool session_drain_timer_failed_ = false;
     bool selection_menu_enabled_ = false;
-    // only local left clicks participate; remote clicks reset the
+    // P3-02b-1: only local left clicks participate; remote clicks reset the
     // chain so a later Shift-click cannot inherit a stale count.
     app::ClickSequence left_click_sequence_;
     // Left click gesture discriminator: selection starts on press, but a
@@ -1580,10 +1651,15 @@ private:
     std::uint32_t command_click_pane_id_ = 0;
     int command_click_x_ = 0;
     int command_click_y_ = 0;
-    // releasing capture after word/line selection must not reset the
+    bool command_click_bypass_mouse_mode_ = false;
+    // RC-06-4: Ctrl+left in a tmux alternate screen bypasses remote mouse
+    // reporting for the whole gesture, including drags that cancel positioning.
+    bool tmux_ctrl_click_active_ = false;
+    std::uint32_t tmux_ctrl_click_pane_id_ = 0;
+    // P3-02b-3: releasing capture after word/line selection must not reset the
     // click chain; otherwise the third click cannot become a line selection.
     bool preserve_click_sequence_on_capture_change_ = false;
-    // search is an active-tab-only UI state. Switching tabs closes it
+    // P3-01d: search is an active-tab-only UI state. Switching tabs closes it
     // rather than carrying a stale query to another session.
     bool search_visible_ = false;
     std::uint32_t search_pane_id_ = 0;
@@ -1601,7 +1677,7 @@ private:
     std::vector<SearchHighlightSpan> search_spans_;
     std::uint64_t search_reveal_request_id_ = 0;
     std::size_t search_current_index_ = 0;
-    // global index of search_matches_.front and whether the pending
+    // R-08: global index of search_matches_.front() and whether the pending
     // request is a page fetch rather than a fresh query.
     std::size_t search_page_offset_ = 0;
     std::size_t search_page_target_ = 0;
@@ -1616,6 +1692,13 @@ private:
     // input edit re-opens it when matches exist.
     bool history_popup_visible_ = false;
     bool history_popup_dismissed_ = false;
+    // RC-06-2: auto popup preference (runtime only, default on) and the
+    // per-query manual session opened by Edit > 显示命令建议.
+    bool history_popup_auto_show_ = true;
+    bool history_popup_manual_session_ = false;
+    // RC-06-5: runtime-only switch (default on) for DECSET 1007 alternate
+    // screen wheel-to-arrow translation.
+    bool alternate_scroll_wheel_enabled_ = true;
     std::uint32_t history_popup_pane_id_ = 0;
     std::wstring history_popup_query_;
     std::vector<app::CdSuggestionItem> history_popup_items_;
@@ -1628,7 +1711,7 @@ private:
     std::uint32_t history_recall_pane_id_ = 0;
     std::vector<std::wstring> history_recall_matches_;
     std::size_t history_recall_index_ = 0;
-    // cached result of extracting path names from the pane's merged
+    // AUD-98: cached result of extracting path names from the pane's merged
     // local+remote history. Rebuilt only when the pane, command word or
     // history snapshot revision changes, not on every keystroke.
     bool history_path_cache_valid_ = false;
@@ -1639,11 +1722,22 @@ private:
     // TranslateMessage posts WM_CHAR after a consumed WM_KEYDOWN; retain the
     // character to swallow so popup-only Tab/Esc never reach the PTY.
     wchar_t history_popup_suppress_char_ = 0;
-    // a tab-strip press must not leak its release/move into remote
+    // P2-01b-2: a tab-strip press must not leak its release/move into remote
     // mouse reporting or terminal selection.
     bool tab_click_suppress_ = false;
+    // RC-06-6b: active divider drag. Geometry is captured on press so ratio
+    // calculation stays stable while the layout is rebuilt on every move.
+    bool divider_drag_active_ = false;
+    std::uint32_t divider_drag_tab_id_ = 0;
+    std::uint32_t divider_drag_path_bits_ = 0;
+    unsigned divider_drag_path_depth_ = 0;
+    SplitAxis divider_drag_axis_ = SplitAxis::kColumns;
+    RECT divider_drag_parent_{};
+    int divider_drag_thickness_ = 1;
+    int divider_drag_grab_px_ = 0;
+    int divider_drag_last_ratio_ = kDefaultSplitRatioPermille;
     std::unique_ptr<Clipboard> clipboard_;
-    // UI-thread IME adapter and the minimum state needed to distinguish
+    // P1-08a: UI-thread IME adapter and the minimum state needed to distinguish
     // composition preview from the single result commit. It is deliberately
     // separate from SessionTab::text_snapshot/ScreenModel.
     std::unique_ptr<ImeBackend> ime_;
@@ -1653,17 +1747,17 @@ private:
     bool ime_result_pending_ = false;
     std::uint64_t ime_generation_ = 0;
     std::wstring ime_text_;
-    // composition anchor and derived layout. The layout is rebuilt from
+    // P1-08b: composition anchor and derived layout. The layout is rebuilt from
     // ime_text_ and the grid; it is never merged into SessionTab::text_snapshot.
     unsigned ime_anchor_row_ = 0;
     unsigned ime_anchor_column_ = 0;
     std::size_t ime_caret_ = 0;
     CompositionLayout ime_layout_;
     unsigned ime_char_count_ = 0;
-    // records the last composition-window placement attempt; a false
+    // P1-08c: records the last composition-window placement attempt; a false
     // result must not abort or commit the active composition.
     bool ime_composition_window_failed_ = false;
-    // candidate-window placement is independent from the composition
+    // P1-08c: candidate-window placement is independent from the composition
     // window and is only attempted while a preview layout exists.
     bool ime_candidate_window_failed_ = false;
     // Safe, short UI status for copy/paste failures; cleared on the next
@@ -1674,7 +1768,7 @@ private:
     // Dedicated slightly larger font for the tab-strip "+" affordance so the
     // glyph stays legible against the 28 DIP tab strip.
     HFONT new_tab_font_ = nullptr;
-    // the GDI fallback needs a fixed-pitch grid font distinct from the
+    // F-05: the GDI fallback needs a fixed-pitch grid font distinct from the
     // shell-label font. It is rebuilt whenever cell metrics or DPI change.
     HFONT gdi_grid_font_ = nullptr;
     unsigned layout_count_ = 0;
@@ -1683,16 +1777,20 @@ private:
     unsigned paint_retry_delay_ms_ = 0;
     bool paint_retry_timer_active_ = false;
 
-    // all per-tab session state now lives in SessionTab. AppWindow
+    // P2-01a-3: all per-tab session state now lives in SessionTab. AppWindow
     // only keeps the owned tab collection and a non-owning active pointer.
     // `tabs_` is declared before the pointer so a tab and its worker remain
     // valid while the pointer is used; SessionTab owns its worker from this
     // slice onward.
-    // declared before tabs_ so it outlives every worker's host-key
+    // RC-06-3: process-local shared history must outlive every pane and its
+    // CommandHistory shared-store pointer. Never persisted and never cleared
+    // when a pane closes; only window/process teardown releases it.
+    app::SharedHistoryStore shared_history_;
+    // P2-03a-2b: declared before tabs_ so it outlives every worker's host-key
     // callback during member destruction. The store is process-memory only.
     HostKeyPromptBroker host_key_prompts_;
     std::vector<std::unique_ptr<SessionTab>> tabs_;
-    // declared after tabs_ so extra panes and their TabGroup model
+    // P4-07 P1-2: declared after tabs_ so extra panes and their TabGroup model
     // are destroyed before the primary SessionTabs they reference.
     std::vector<std::unique_ptr<TabPaneSet>> pane_sets_;
     // CAND-05: Session() must stay valid when the constructor's default-tab
@@ -1701,25 +1799,25 @@ private:
     SessionTab empty_session_;
     SessionTab* active_tab_ = nullptr;
     std::uint32_t next_session_tab_id_ = 1;
-    // one timer polls tab closes and one whole-window close. They
+    // P2-01b-3: one timer polls tab closes and one whole-window close. They
     // share kTabCloseTimerId; the flags keep the timer from outliving the
     // state that armed it.
     bool tab_close_timer_active_ = false;
-    // 12: per-tab flags mark demand only; these flags own the HWND
+    // AUD-11/12: per-tab flags mark demand only; these flags own the HWND
     // timers so a tab switch can neither orphan nor cross-kill them.
     bool session_close_timer_active_ = false;
     bool input_retry_timer_active_ = false;
-    // depth of active modal loops on this thread; mutable because the
+    // AUD-16: depth of active modal loops on this thread; mutable because the
     // const confirmation seams also enter the modal scope.
     mutable unsigned modal_depth_ = 0;
     bool host_key_retry_timer_active_ = false;
     std::vector<std::pair<std::uint64_t, std::uint32_t>>
         deferred_host_key_prompts_;
     bool window_close_pending_ = false;
-    // last-tab WM_CLOSE posting failed; finish via the close timer.
+    // FULL-04: last-tab WM_CLOSE posting failed; finish via the close timer.
     bool window_close_fallback_pending_ = false;
     unsigned window_close_poll_count_ = 0;
-    // right-button down on the tab strip is consumed locally until
+    // P2-01b-4a: right-button down on the tab strip is consumed locally until
     // the button-up opens the native context menu. This keeps a stray right
     // click out of the remote-mouse stream.
     bool tab_right_pending_ = false;
@@ -1728,13 +1826,13 @@ private:
     std::uint32_t tab_context_target_for_testing_ = 0;
     unsigned tab_context_open_count_for_testing_ = 0;
     bool tab_context_new_enabled_for_testing_ = true;
-    // One window-owned timer polls the focused pane's tmux probe.
+    // RC-05-2: one window-owned timer polls the focused pane's tmux probe.
     // The clock override is test-only (forced flag distinguishes 0 ms).
     bool tmux_probe_timer_active_ = false;
     bool tmux_submit_probe_timer_active_ = false;
     bool tmux_clock_forced_ = false;
     ULONGLONG tmux_clock_ms_ = 0;
-    // one integer scroll cursor shared by D2D, GDI and hit-test.
+    // P2-01b-5b: one integer scroll cursor shared by D2D, GDI and hit-test.
     // Remainders preserve high-resolution wheel deltas instead of rounding
     // every partial notch to a tab move.
     std::size_t tab_strip_scroll_ = 0;
@@ -1745,7 +1843,7 @@ private:
     std::size_t tab_limit_for_testing_ = 0;
     bool suppress_modal_for_testing_ = false;
     std::function<void()> close_confirmation_action_for_testing_;
-    // paste confirmation seams and the result of the last paste.
+    // P3-03b-2: paste confirmation seams and the result of the last paste.
     bool suppress_paste_confirmation_for_testing_ = false;
     bool paste_confirmation_answer_for_testing_ = false;
     bool paste_cancelled_ = false;

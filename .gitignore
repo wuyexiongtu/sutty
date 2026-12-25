@@ -32,12 +32,18 @@ CTestTestfile.cmake
 *.res
 
 # Temporary files
+.p0-06-tmp/
 *.tmp
 *.temp
 *.bak
 
-# Local CTest output
+# Local CTest / tool output and scratch directories
 Testing/
+.workbuddy/
+.screenshots/
+
+# Spike build logs (docs/ evidence logs stay tracked)
+spikes/**/*.log
 
 # Windows reserved device name accidentally created in the repo root
 /NUL

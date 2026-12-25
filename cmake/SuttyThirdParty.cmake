@@ -26,7 +26,7 @@ if(NOT DEFINED SUTTY_DEPS_ROOT OR SUTTY_DEPS_ROOT STREQUAL "")
 endif()
 
 set(SUTTY_VCPKG_TRIPLET "x64-windows-static" CACHE STRING
-    "vcpkg triplet used by the pinned dependencies")
+    "vcpkg triplet used by the frozen Phase 0 dependencies")
 set(SUTTY_VCPKG_INSTALLED_DIR
     "${SUTTY_DEPS_ROOT}/vcpkg/installed/${SUTTY_VCPKG_TRIPLET}"
     CACHE PATH "vcpkg installed tree")

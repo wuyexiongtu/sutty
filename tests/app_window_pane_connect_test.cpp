@@ -1,4 +1,4 @@
-// split-pane connect flow invalidation, focus-following title and
+// P4-07 P4-2: split-pane connect flow invalidation, focus-following title and
 // status text, and focused-pane reconnect/disconnect/search operations.
 
 #include "app_window.h"
@@ -85,7 +85,15 @@ public:
         return true;
     }
 
-    void SetPresentationActive(bool) noexcept override {}
+    void SetPresentationActive(bool active) noexcept override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        presentation_calls_.push_back(active);
+    }
+
+    std::vector<bool> presentation_calls() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return presentation_calls_;
+    }
 
     bool WaitForStopped(unsigned timeout_ms) override {
         (void)timeout_ms;
@@ -111,6 +119,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         resize_requests_.emplace_back(columns, rows);
         return true;
+    }
+
+    std::size_t resize_request_count() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return resize_requests_.size();
     }
 
     bool PostScroll(int, SessionError*) override { return false; }
@@ -184,13 +197,77 @@ public:
 
     bool TakeRevealResult(RevealResult*) noexcept override { return false; }
 
-    FrameSnapshotPtr TakeLatestFrame() noexcept override { return nullptr; }
+    FrameSnapshotPtr TakeLatestFrame() noexcept override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++take_latest_calls_;
+        if (frames_.empty()) {
+            return nullptr;
+        }
+        FrameSnapshotPtr latest = std::move(frames_.back());
+        frames_.clear();
+        return latest;
+    }
+
+    // CR25-I1: queue a frame exactly like the worker mailbox (newest wins on
+    // TakeLatestFrame, older entries are dropped).
+    void PushFrame(FrameSnapshotPtr frame) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        frames_.push_back(std::move(frame));
+    }
+
+    std::size_t queued_frame_count() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return frames_.size();
+    }
+
+    std::size_t take_latest_call_count() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return take_latest_calls_;
+    }
 
     SessionStatus status() const override {
         std::lock_guard<std::mutex> lock(mutex_);
         SessionStatus status;
         status.state = state_;
         return status;
+    }
+
+    void SetDuplicateConfig(std::wstring host, std::uint16_t port,
+                            std::wstring user, std::wstring password,
+                            bool include_credentials) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        duplicate_host_ = std::move(host);
+        duplicate_port_ = port;
+        duplicate_user_ = std::move(user);
+        duplicate_password_ = std::move(password);
+        duplicate_include_credentials_ = include_credentials;
+        has_duplicate_config_ = true;
+    }
+
+    bool CopyConnectionConfig(
+        sutty::ssh::SshSessionConfig* out) const noexcept override {
+        if (out == nullptr) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!has_duplicate_config_) {
+            return false;
+        }
+        try {
+            *out = sutty::ssh::SshSessionConfig{};
+            out->endpoint.host = duplicate_host_;
+            out->endpoint.port = duplicate_port_;
+            out->endpoint.user = duplicate_user_;
+            out->auth.method = sutty::ssh::SshAuthMethod::kPassword;
+            if (duplicate_include_credentials_) {
+                out->auth.password = duplicate_password_;
+            }
+            return true;
+        } catch (...) {
+            out->ClearSecrets();
+            *out = sutty::ssh::SshSessionConfig{};
+            return false;
+        }
     }
 
     void SetState(SessionState state) {
@@ -282,6 +359,9 @@ private:
     bool stop_requested_ = false;
     unsigned reconnect_requests_ = 0;
     SessionState state_ = SessionState::kIdle;
+    std::vector<FrameSnapshotPtr> frames_;
+    std::size_t take_latest_calls_ = 0;
+    std::vector<bool> presentation_calls_;
     std::vector<std::pair<unsigned, unsigned>> resize_requests_;
     std::vector<SearchCall> search_calls_;
     std::vector<RevealCall> reveal_calls_;
@@ -289,6 +369,12 @@ private:
     std::uint64_t next_search_id_ = 1;
     std::uint64_t next_reveal_id_ = 1;
     sutty::ssh::SshHostKeyVerifier host_key_verifier_;
+    bool has_duplicate_config_ = false;
+    bool duplicate_include_credentials_ = false;
+    std::wstring duplicate_host_;
+    std::uint16_t duplicate_port_ = 0;
+    std::wstring duplicate_user_;
+    std::wstring duplicate_password_;
 };
 
 void PumpMessages(HWND hwnd, unsigned timeout_ms = 0) {
@@ -380,6 +466,15 @@ unsigned g_host_key_prompts = 0;
 std::wstring g_host_key_prompt_host;
 std::uint16_t g_host_key_prompt_port = 0;
 bool g_modal_commands_ignored = false;
+unsigned g_prefill_dialog_calls = 0;
+std::wstring g_prefill_host;
+std::wstring g_prefill_user;
+std::uint16_t g_prefill_port = 0;
+bool g_prefill_secret_empty = false;
+std::size_t g_prefill_chain_size = 0;
+std::wstring g_last_worker_host;
+std::wstring g_last_worker_user;
+std::uint16_t g_last_worker_port = 0;
 
 bool HostKeyPromptFactory(HWND, const sutty::ssh::HostKeyInfo& info) {
     ++g_host_key_prompts;
@@ -438,11 +533,33 @@ sutty::ConnectionDialogResult PaneDialogFactory(
 std::unique_ptr<SessionWorker> CreateFakeWorker(
     sutty::ssh::SshSessionConfig config, sutty::session::SessionObserver* obs) {
     auto verifier = config.endpoint.host_key_verifier;
+    g_last_worker_host = config.endpoint.host;
+    g_last_worker_user = config.endpoint.user;
+    g_last_worker_port = config.endpoint.port;
+    const std::wstring worker_password = config.auth.password;
     config.ClearSecrets();
     ++g_worker_factory_calls;
     auto worker = std::unique_ptr<FakePaneWorker>(new FakePaneWorker(obs));
+    worker->SetDuplicateConfig(g_last_worker_host, g_last_worker_port,
+                               g_last_worker_user, worker_password,
+                               !worker_password.empty());
     worker->SetHostKeyVerifier(std::move(verifier));
     return std::unique_ptr<SessionWorker>(std::move(worker));
+}
+
+sutty::ConnectionDialogResult PrefillDialogFactory(
+    HWND, sutty::ConnectionDraft* draft) {
+    ++g_prefill_dialog_calls;
+    if (draft != nullptr) {
+        g_prefill_host = draft->host;
+        g_prefill_user = draft->user;
+        g_prefill_port = draft->port;
+        g_prefill_secret_empty = draft->password.empty();
+        g_prefill_chain_size = draft->chain.size();
+        draft->password = L"entered-secret";
+    }
+    return sutty::ConnectionDialogResult{
+        sutty::ConnectionDialogOutcome::kAccepted, {}};
 }
 
 FakePaneWorker* WorkerForPane(sutty::AppWindow* window,
@@ -932,6 +1049,764 @@ bool TestPaneConnectInvalidation() {
     return true;
 }
 
+bool TestDuplicateConnection() {
+    sutty::AppWindow window(
+        GetModuleHandleW(nullptr), sutty::win32::DpiMetrics{96, 96}, false);
+    if (!CreateTestWindow(&window)) {
+        puts("FAIL duplicate window create");
+        return false;
+    }
+    constexpr std::uint32_t kSourceTab = 201;
+    window.PrepareSessionTabForTesting(kSourceTab);
+    auto source_owner = std::make_unique<FakePaneWorker>(
+        window.session_observer_for_testing());
+    source_owner->SetDuplicateConfig(L"dup.example", 2222, L"dupuser",
+                                     L"dup-secret", true);
+    FakePaneWorker* source = source_owner.get();
+    if (!source->Start(nullptr)) {
+        puts("FAIL duplicate source start");
+        return false;
+    }
+    window.AdoptSessionWorkerForTesting(std::move(source_owner));
+    window.set_pane_identity_for_testing(kSourceTab, L"", L"dupuser",
+                                         L"dup.example", 2222);
+    PumpMessages(window.hwnd());
+
+    g_dialog_calls = 0;
+    g_worker_factory_calls = 0;
+    g_prefill_dialog_calls = 0;
+    g_last_worker_host.clear();
+    g_last_worker_user.clear();
+    g_last_worker_port = 0;
+    window.SetConnectionDialogFactoryForTesting(&PrefillDialogFactory);
+    window.SetSessionWorkerFactoryForTesting(&CreateFakeWorker);
+
+    if (!MenuCommandEnabled(&window,
+                            sutty::CommandId::kSessionDuplicateNewTab) ||
+        !MenuCommandEnabled(&window,
+                            sutty::CommandId::kSessionDuplicateSplitRight) ||
+        !MenuCommandEnabled(&window,
+                            sutty::CommandId::kSessionDuplicateSplitDown)) {
+        puts("FAIL duplicate menu commands disabled");
+        return false;
+    }
+
+    // Complete in-memory credentials: new tab starts directly, no dialog.
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionDuplicateNewTab),
+                 0);
+    PumpMessages(window.hwnd());
+    const std::uint32_t new_tab = window.active_tab_id_for_testing();
+    if (g_prefill_dialog_calls != 0 || g_worker_factory_calls != 1 ||
+        window.session_tab_count_for_testing() != 2 || new_tab == kSourceTab ||
+        g_last_worker_host != L"dup.example" ||
+        g_last_worker_user != L"dupuser" || g_last_worker_port != 2222) {
+        puts("FAIL duplicate new tab direct path");
+        return false;
+    }
+    const sutty::SessionTab* new_tab_view =
+        window.session_pane_for_testing(new_tab);
+    if (new_tab_view == nullptr ||
+        new_tab_view->connection_host != L"dup.example" ||
+        new_tab_view->connection_user != L"dupuser" ||
+        new_tab_view->connection_port != 2222 ||
+        WorkerForPane(&window, new_tab) == nullptr ||
+        WorkerForPane(&window, new_tab) == source) {
+        puts("FAIL duplicate new tab independent session");
+        return false;
+    }
+
+    // Complete credentials: split right duplicates into the active tab.
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionDuplicateSplitRight),
+                 0);
+    PumpMessages(window.hwnd());
+    const std::uint32_t split_pane =
+        window.active_focused_pane_id_for_testing();
+    if (g_prefill_dialog_calls != 0 || g_worker_factory_calls != 2 ||
+        window.pane_count_for_tab_for_testing(new_tab) != 2 ||
+        split_pane == 0 || split_pane == new_tab ||
+        g_last_worker_host != L"dup.example") {
+        puts("FAIL duplicate split direct path");
+        return false;
+    }
+
+    // Missing retained credentials: prefill dialog opens with non-secret
+    // identity and user re-enters the secret; no secret is prefilled.
+    if (!window.ActivateSessionTabForTesting(kSourceTab)) {
+        puts("FAIL duplicate activate source");
+        return false;
+    }
+    source->SetDuplicateConfig(L"dup.example", 2222, L"dupuser", L"", false);
+    g_prefill_dialog_calls = 0;
+    g_prefill_host.clear();
+    g_prefill_user.clear();
+    g_prefill_port = 0;
+    g_prefill_secret_empty = false;
+    g_prefill_chain_size = 0;
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionDuplicateNewTab),
+                 0);
+    PumpMessages(window.hwnd());
+    if (g_prefill_dialog_calls != 1 || !g_prefill_secret_empty ||
+        g_prefill_host != L"dup.example" ||
+        g_prefill_user != L"dupuser" || g_prefill_port != 2222 ||
+        g_prefill_chain_size != 0 ||
+        window.session_tab_count_for_testing() != 3 ||
+        g_worker_factory_calls != 3) {
+        puts("FAIL duplicate prefill fallback");
+        return false;
+    }
+
+    DestroyWindow(window.hwnd());
+    return true;
+}
+
+bool TestPaneMaximizeAndDivider() {
+    sutty::AppWindow window(
+        GetModuleHandleW(nullptr), sutty::win32::DpiMetrics{96, 96}, false);
+    if (!CreateTestWindow(&window)) {
+        puts("FAIL maxdiv window create");
+        return false;
+    }
+    constexpr std::uint32_t kTab = 301;
+    window.PrepareSessionTabForTesting(kTab);
+    auto source_owner = std::make_unique<FakePaneWorker>(
+        window.session_observer_for_testing());
+    source_owner->SetDuplicateConfig(L"maxdiv.example", 22, L"maxdiv",
+                                     L"secret", true);
+    if (!source_owner->Start(nullptr)) {
+        puts("FAIL maxdiv source start");
+        return false;
+    }
+    window.AdoptSessionWorkerForTesting(std::move(source_owner));
+    window.set_pane_identity_for_testing(kTab, L"", L"maxdiv",
+                                         L"maxdiv.example", 22);
+    PumpMessages(window.hwnd());
+    window.SetConnectionDialogFactoryForTesting(&PrefillDialogFactory);
+    window.SetSessionWorkerFactoryForTesting(&CreateFakeWorker);
+    g_prefill_dialog_calls = 0;
+    g_worker_factory_calls = 0;
+
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionDuplicateSplitRight),
+                 0);
+    PumpMessages(window.hwnd());
+    const std::uint32_t extra = window.active_focused_pane_id_for_testing();
+    if (g_prefill_dialog_calls != 0 || g_worker_factory_calls != 1 ||
+        extra == 0 || extra == kTab ||
+        window.pane_count_for_tab_for_testing(kTab) != 2 ||
+        window.pane_divider_count_for_testing(kTab) != 1) {
+        puts("FAIL maxdiv setup split");
+        return false;
+    }
+    const RECT primary_before = window.pane_rect_for_testing(kTab, kTab);
+    const RECT extra_before = window.pane_rect_for_testing(kTab, extra);
+    const RECT divider_before =
+        window.pane_divider_rect_for_testing(kTab, 0);
+    if (primary_before.right <= primary_before.left ||
+        extra_before.right <= extra_before.left ||
+        divider_before.right <= divider_before.left) {
+        puts("FAIL maxdiv geometry baseline");
+        return false;
+    }
+    const int canvas_left = primary_before.left;
+    const int canvas_top = primary_before.top;
+    const int canvas_right = extra_before.right;
+    const int canvas_bottom = extra_before.bottom;
+    const int divider_x = (divider_before.left + divider_before.right) / 2;
+    const int divider_y = (divider_before.top + divider_before.bottom) / 2;
+
+    // Drag the vertical divider far left: min content width keeps both panes
+    // at least 48 DIP (~48 px at 96 DPI).
+    SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(divider_x, divider_y));
+    if (!window.pane_divider_drag_active_for_testing()) {
+        puts("FAIL maxdiv drag did not start");
+        return false;
+    }
+    SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM(canvas_left + 2, divider_y));
+    SendMessageW(window.hwnd(), WM_LBUTTONUP, 0,
+                 MAKELPARAM(canvas_left + 2, divider_y));
+    PumpMessages(window.hwnd());
+    const RECT primary_left = window.pane_rect_for_testing(kTab, kTab);
+    const RECT extra_left = window.pane_rect_for_testing(kTab, extra);
+    const RECT divider_left =
+        window.pane_divider_rect_for_testing(kTab, 0);
+    if (window.pane_divider_drag_active_for_testing() ||
+        divider_left.left >= divider_before.left ||
+        primary_left.right - primary_left.left < 48 ||
+        extra_left.right - extra_left.left < 48) {
+        puts("FAIL maxdiv drag left clamp");
+        return false;
+    }
+
+    // Drag far right: the second pane is also protected by the minimum.
+    const int divider_x2 =
+        (divider_left.left + divider_left.right) / 2;
+    const int divider_y2 = (divider_left.top + divider_left.bottom) / 2;
+    SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(divider_x2, divider_y2));
+    SendMessageW(window.hwnd(), WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM(canvas_right - 2, divider_y2));
+    SendMessageW(window.hwnd(), WM_LBUTTONUP, 0,
+                 MAKELPARAM(canvas_right - 2, divider_y2));
+    PumpMessages(window.hwnd());
+    const RECT primary_right = window.pane_rect_for_testing(kTab, kTab);
+    const RECT extra_right = window.pane_rect_for_testing(kTab, extra);
+    if (primary_right.right - primary_right.left < 48 ||
+        extra_right.right - extra_right.left < 48 ||
+        extra_right.right - extra_right.left >=
+            extra_before.right - extra_before.left) {
+        puts("FAIL maxdiv drag right clamp");
+        return false;
+    }
+
+    // Maximize hides the other pane, removes dividers and disables splits.
+    if (!MenuCommandEnabled(
+            &window, sutty::CommandId::kSessionTogglePaneMaximize)) {
+        puts("FAIL maxdiv menu disabled with two panes");
+        return false;
+    }
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionTogglePaneMaximize),
+                 0);
+    PumpMessages(window.hwnd());
+    const RECT max_rect = window.pane_rect_for_testing(kTab, extra);
+    const RECT hidden_rect = window.pane_rect_for_testing(kTab, kTab);
+    if (!window.pane_maximized_for_testing() ||
+        window.pane_maximized_pane_id_for_testing() != extra ||
+        max_rect.left != canvas_left || max_rect.top != canvas_top ||
+        max_rect.right != canvas_right || max_rect.bottom != canvas_bottom ||
+        hidden_rect.right > hidden_rect.left ||
+        window.pane_divider_count_for_testing(kTab) != 0 ||
+        MenuCommandEnabled(&window, sutty::CommandId::kSessionSplitRight) ||
+        MenuCommandEnabled(&window, sutty::CommandId::kSessionSplitDown) ||
+        MenuCommandEnabled(
+            &window, sutty::CommandId::kSessionDuplicateSplitRight)) {
+        puts("FAIL maxdiv maximize layout/gates");
+        return false;
+    }
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionTogglePaneMaximize),
+                 0);
+    PumpMessages(window.hwnd());
+    if (window.pane_maximized_for_testing() ||
+        window.pane_maximized_pane_id_for_testing() != 0 ||
+        window.pane_divider_count_for_testing(kTab) != 1 ||
+        window.pane_rect_for_testing(kTab, kTab).right <=
+            window.pane_rect_for_testing(kTab, kTab).left) {
+        puts("FAIL maxdiv restore layout");
+        return false;
+    }
+
+    // Closing the maximized pane restores the remaining pane to full canvas.
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionTogglePaneMaximize),
+                 0);
+    PumpMessages(window.hwnd());
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(sutty::CommandId::kSessionClosePane), 0);
+    PumpMessages(window.hwnd());
+    if (window.pane_maximized_for_testing() ||
+        window.pane_count_for_tab_for_testing(kTab) != 1 ||
+        MenuCommandEnabled(
+            &window, sutty::CommandId::kSessionTogglePaneMaximize) ||
+        window.pane_divider_count_for_testing(kTab) != 0) {
+        puts("FAIL maxdiv close maximized pane cleanup");
+        return false;
+    }
+
+    DestroyWindow(window.hwnd());
+    return true;
+}
+
+FrameSnapshotPtr MakePaneFrame(unsigned columns, unsigned rows,
+                               std::uint64_t generation, wchar_t mark) {
+    auto frame = std::make_shared<sutty::session::FrameSnapshot>();
+    frame->generation = generation;
+    frame->full_repaint = true;
+    frame->screen.rows = rows;
+    frame->screen.cols = columns;
+    frame->screen.lines.resize(rows);
+    for (unsigned row = 0; row < rows; ++row) {
+        auto& line = frame->screen.lines[row];
+        line.line_id = row + 1;
+        line.cells.resize(columns);
+    }
+    if (rows > 0 && columns > 0) {
+        frame->screen.lines[0].cells[0].cluster.assign(1, mark);
+        frame->screen.lines[0].cells[0].width_cells = 1;
+    }
+    frame->damage.full = true;
+    return frame;
+}
+
+wchar_t PaneFirstChar(const sutty::SessionTab* pane) {
+    if (pane == nullptr || pane->text_snapshot.rows.empty() ||
+        pane->text_snapshot.rows[0].cells.empty() ||
+        pane->text_snapshot.rows[0].cells[0].cluster.empty()) {
+        return L'?';
+    }
+    return pane->text_snapshot.rows[0].cells[0].cluster[0];
+}
+
+std::vector<bool> PresentationCallsSince(const FakePaneWorker* worker,
+                                         std::size_t from) {
+    const std::vector<bool> calls = worker->presentation_calls();
+    if (from >= calls.size()) {
+        return {};
+    }
+    return std::vector<bool>(calls.begin() + static_cast<std::ptrdiff_t>(from),
+                             calls.end());
+}
+
+// CR25-I1: a pane hidden by an extra-pane maximize keeps its worker running,
+// so its frames must still be consumed from the mailbox (a full worker mailbox
+// stops SSH reads) but must not touch the gate, snapshot or frame_apply_failed.
+// Once the pane is visible again the window requests a full repaint and the
+// published frame is applied through the normal drain path.
+bool TestHiddenPaneFrameDrainAndRestore() {
+    sutty::AppWindow window(
+        GetModuleHandleW(nullptr), sutty::win32::DpiMetrics{96, 96}, false);
+    if (!CreateTestWindow(&window)) {
+        puts("FAIL cr25i1 window create");
+        return false;
+    }
+    bool ok = true;
+    constexpr std::uint32_t kTabA = 101;
+    constexpr std::uint32_t kExtraA = 102;
+    constexpr std::uint32_t kExtraB = 103;
+    constexpr std::uint32_t kTabB = 201;
+
+    auto adopt = [&](std::uint32_t pane_id) -> FakePaneWorker* {
+        auto owner = std::make_unique<FakePaneWorker>(
+            window.pane_observer_for_testing(pane_id));
+        FakePaneWorker* raw = owner.get();
+        if (!raw->Start(nullptr) ||
+            !window.AdoptSessionWorkerOnPaneForTesting(pane_id,
+                                                      std::move(owner))) {
+            return nullptr;
+        }
+        return raw;
+    };
+
+    window.PrepareSessionTabForTesting(kTabA);
+    FakePaneWorker* w101 = adopt(kTabA);
+    FakePaneWorker* w102 = nullptr;
+    FakePaneWorker* w103 = nullptr;
+    if (w101 == nullptr ||
+        window.SplitPaneForTesting(kTabA, kExtraA,
+                                   sutty::SplitDirection::kRight, true) ==
+            nullptr ||
+        (w102 = adopt(kExtraA)) == nullptr ||
+        window.SplitPaneForTesting(kTabA, kExtraB,
+                                   sutty::SplitDirection::kBottom, true) ==
+            nullptr ||
+        (w103 = adopt(kExtraB)) == nullptr) {
+        puts("FAIL cr25i1 tab A setup");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+    PumpMessages(window.hwnd());
+
+    const sutty::render::GridLayout g101 =
+        window.pane_grid_for_testing(kTabA, kTabA);
+    const sutty::render::GridLayout g102 =
+        window.pane_grid_for_testing(kTabA, kExtraA);
+    const sutty::render::GridLayout g103 =
+        window.pane_grid_for_testing(kTabA, kExtraB);
+    if (!g101.valid || !g102.valid || !g103.valid) {
+        puts("FAIL cr25i1 grid setup");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+
+    w101->PushFrame(MakePaneFrame(g101.columns, g101.rows, 1, L'A'));
+    w102->PushFrame(MakePaneFrame(g102.columns, g102.rows, 1, L'X'));
+    w103->PushFrame(MakePaneFrame(g103.columns, g103.rows, 1, L'Z'));
+    window.PollSessionMailboxForTesting();
+    PumpMessages(window.hwnd());
+    if (PaneFirstChar(window.session_pane_for_testing(kTabA)) != L'A' ||
+        PaneFirstChar(window.session_pane_for_testing(kExtraA)) != L'X' ||
+        PaneFirstChar(window.session_pane_for_testing(kExtraB)) != L'Z' ||
+        window.session_pane_for_testing(kTabA)->frame_gate.last_generation() !=
+            1 ||
+        window.session_pane_for_testing(kTabA)->frame_apply_failed) {
+        puts("FAIL cr25i1 initial frames");
+        ok = false;
+    }
+
+    auto toggle_max = [&]() {
+        SendMessageW(window.hwnd(), WM_COMMAND,
+                     static_cast<WPARAM>(
+                         sutty::CommandId::kSessionTogglePaneMaximize),
+                     0);
+        PumpMessages(window.hwnd());
+    };
+    const RECT r102 = window.pane_rect_for_testing(kTabA, kExtraA);
+    const int cx = (r102.left + r102.right) / 2;
+    const int cy = (r102.top + r102.bottom) / 2;
+    SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cx, cy));
+    SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+    PumpMessages(window.hwnd());
+    toggle_max();
+    if (window.pane_maximized_pane_id_for_testing() != kExtraA) {
+        puts("FAIL cr25i1 maximize setup");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+    const std::size_t w101_resizes = w101->resize_request_count();
+    const std::size_t w103_resizes = w103->resize_request_count();
+    const std::size_t w101_takes_before = w101->take_latest_call_count();
+    const std::size_t w103_takes_before = w103->take_latest_call_count();
+
+    // Hidden panes: frames must be consumed and dropped without touching the
+    // gate, snapshot or failure state.
+    for (unsigned i = 0; i < 3; ++i) {
+        w101->PushFrame(MakePaneFrame(
+            g101.columns, g101.rows, 2 + i, static_cast<wchar_t>(L'B' + i)));
+        w103->PushFrame(MakePaneFrame(
+            g103.columns, g103.rows, 2 + i, static_cast<wchar_t>(L'Q' + i)));
+    }
+    window.PollSessionMailboxForTesting();
+    if (w101->queued_frame_count() != 0 ||
+        w103->queued_frame_count() != 0 ||
+        w101->take_latest_call_count() <= w101_takes_before ||
+        w103->take_latest_call_count() <= w103_takes_before ||
+        PaneFirstChar(window.session_pane_for_testing(kTabA)) != L'A' ||
+        PaneFirstChar(window.session_pane_for_testing(kExtraB)) != L'Z' ||
+        window.session_pane_for_testing(kTabA)->frame_apply_failed ||
+        window.session_pane_for_testing(kExtraB)->frame_apply_failed ||
+        window.session_pane_for_testing(kTabA)->frame_gate.last_generation() !=
+            1 ||
+        window.session_pane_for_testing(kExtraB)->frame_gate.last_generation() !=
+            1 ||
+        !window.session_pane_for_testing(kTabA)->has_screen_snapshot ||
+        !window.session_pane_for_testing(kExtraB)->has_screen_snapshot ||
+        window.session_pane_for_testing(kTabA)->text_snapshot.rows.size() !=
+            g101.rows ||
+        w101->resize_request_count() != w101_resizes ||
+        w103->resize_request_count() != w103_resizes) {
+        puts("FAIL cr25i1 hidden pane frames");
+        ok = false;
+    }
+
+    // The maximized pane itself keeps applying its frames.
+    const sutty::render::GridLayout g102_max =
+        window.pane_grid_for_testing(kTabA, kExtraA);
+    w102->PushFrame(MakePaneFrame(g102_max.columns, g102_max.rows, 2, L'Y'));
+    window.PollSessionMailboxForTesting();
+    if (PaneFirstChar(window.session_pane_for_testing(kExtraA)) != L'Y') {
+        puts("FAIL cr25i1 maximized extra frame");
+        ok = false;
+    }
+
+    // Unmaximize: the hidden panes become visible again and must request a
+    // fresh full repaint; the maximized pane stays untouched.
+    const std::size_t w101_pres_before = w101->presentation_calls().size();
+    const std::size_t w103_pres_before = w103->presentation_calls().size();
+    const std::size_t w102_pres_before = w102->presentation_calls().size();
+    toggle_max();
+    if (window.pane_maximized_for_testing() ||
+        PresentationCallsSince(w101, w101_pres_before) !=
+            std::vector<bool>({false, true}) ||
+        PresentationCallsSince(w103, w103_pres_before) !=
+            std::vector<bool>({false, true}) ||
+        w102->presentation_calls().size() != w102_pres_before) {
+        puts("FAIL cr25i1 restore activation sequence");
+        ok = false;
+    }
+    w101->PushFrame(MakePaneFrame(g101.columns, g101.rows, 5, L'F'));
+    w103->PushFrame(MakePaneFrame(g103.columns, g103.rows, 5, L'R'));
+    window.PollSessionMailboxForTesting();
+    if (PaneFirstChar(window.session_pane_for_testing(kTabA)) != L'F' ||
+        PaneFirstChar(window.session_pane_for_testing(kExtraB)) != L'R' ||
+        !window.session_pane_for_testing(kTabA)->has_screen_snapshot ||
+        window.session_pane_for_testing(kTabA)->frame_apply_failed ||
+        window.session_pane_for_testing(kExtraB)->frame_apply_failed ||
+        window.session_pane_for_testing(kTabA)->frame_gate.last_generation() !=
+            5 ||
+        window.session_pane_for_testing(kExtraB)->frame_gate.last_generation() !=
+            5 ||
+        window.session_pane_for_testing(kTabA)->grid_columns != g101.columns) {
+        puts("FAIL cr25i1 restored full frame apply");
+        ok = false;
+    }
+
+    // Maximize again, switch to another tab and back: the hidden primary keeps
+    // its snapshot and still consumes frames; unmaximizing requests a full
+    // frame again.
+    const RECT r102_max = window.pane_rect_for_testing(kTabA, kExtraA);
+    const int mcx = (r102_max.left + r102_max.right) / 2;
+    const int mcy = (r102_max.top + r102_max.bottom) / 2;
+    SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(mcx, mcy));
+    SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(mcx, mcy));
+    PumpMessages(window.hwnd());
+    toggle_max();
+    if (!window.pane_maximized_for_testing() ||
+        window.pane_maximized_pane_id_for_testing() != kExtraA) {
+        puts("FAIL cr25i1 second maximize");
+        ok = false;
+    }
+    window.PrepareSessionTabForTesting(kTabB);
+    if (adopt(kTabB) == nullptr) {
+        puts("FAIL cr25i1 tab B setup");
+        ok = false;
+    }
+    PumpMessages(window.hwnd());
+    if (!window.ActivateSessionTabForTesting(kTabA)) {
+        puts("FAIL cr25i1 switch back");
+        ok = false;
+    }
+    PumpMessages(window.hwnd());
+    if (!window.pane_maximized_for_testing() ||
+        window.pane_maximized_pane_id_for_testing() != kExtraA ||
+        PaneFirstChar(window.session_pane_for_testing(kTabA)) != L'F') {
+        puts("FAIL cr25i1 tab round-trip hidden state");
+        ok = false;
+    }
+    w101->PushFrame(MakePaneFrame(g101.columns, g101.rows, 6, L'H'));
+    window.PollSessionMailboxForTesting();
+    if (w101->queued_frame_count() != 0 ||
+        PaneFirstChar(window.session_pane_for_testing(kTabA)) != L'F' ||
+        window.session_pane_for_testing(kTabA)->frame_gate.last_generation() !=
+            5) {
+        puts("FAIL cr25i1 hidden frame after tab round-trip");
+        ok = false;
+    }
+    const std::size_t w101_pres_switched = w101->presentation_calls().size();
+    const std::size_t w103_pres_switched = w103->presentation_calls().size();
+    toggle_max();
+    if (PresentationCallsSince(w101, w101_pres_switched) !=
+            std::vector<bool>({false, true}) ||
+        PresentationCallsSince(w103, w103_pres_switched) !=
+            std::vector<bool>({false, true})) {
+        puts("FAIL cr25i1 restore after tab round-trip");
+        ok = false;
+    }
+    w101->PushFrame(MakePaneFrame(g101.columns, g101.rows, 7, L'I'));
+    w103->PushFrame(MakePaneFrame(g103.columns, g103.rows, 7, L'S'));
+    window.PollSessionMailboxForTesting();
+    if (PaneFirstChar(window.session_pane_for_testing(kTabA)) != L'I' ||
+        PaneFirstChar(window.session_pane_for_testing(kExtraB)) != L'S' ||
+        window.session_pane_for_testing(kTabA)->frame_gate.last_generation() !=
+            7 ||
+        window.session_pane_for_testing(kExtraB)->frame_gate.last_generation() !=
+            7 ||
+        window.session_pane_for_testing(kTabA)->frame_apply_failed ||
+        window.session_pane_for_testing(kExtraB)->frame_apply_failed) {
+        puts("FAIL cr25i1 restored frames after tab round-trip");
+        ok = false;
+    }
+
+    DestroyWindow(window.hwnd());
+    return ok;
+}
+
+// CR25-01: maximizing an extra (non-primary) pane and switching away to a
+// split tab and back must refresh window-level grid_layout_ to the maximized
+// pane's grid and must not resize the hidden primary pane from that grid.
+bool TestExtraPaneMaximizeTabSwitchGrid() {
+    sutty::AppWindow window(
+        GetModuleHandleW(nullptr), sutty::win32::DpiMetrics{96, 96}, false);
+    if (!CreateTestWindow(&window)) {
+        puts("FAIL cr2501 window create");
+        return false;
+    }
+    bool ok = true;
+    constexpr std::uint32_t kTabA = 101;
+    constexpr std::uint32_t kExtraA = 102;
+    constexpr std::uint32_t kTabB = 201;
+    constexpr std::uint32_t kExtraB = 202;
+
+    auto adopt = [&](std::uint32_t pane_id) -> FakePaneWorker* {
+        auto owner = std::make_unique<FakePaneWorker>(
+            window.pane_observer_for_testing(pane_id));
+        FakePaneWorker* raw = owner.get();
+        if (!raw->Start(nullptr) ||
+            !window.AdoptSessionWorkerOnPaneForTesting(pane_id,
+                                                      std::move(owner))) {
+            return nullptr;
+        }
+        return raw;
+    };
+
+    window.PrepareSessionTabForTesting(kTabA);
+    FakePaneWorker* w101 = adopt(kTabA);
+    if (w101 == nullptr ||
+        window.SplitPaneForTesting(kTabA, kExtraA,
+                                   sutty::SplitDirection::kRight, true) ==
+            nullptr ||
+        adopt(kExtraA) == nullptr) {
+        puts("FAIL cr2501 tab A setup");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+    PumpMessages(window.hwnd());
+    const unsigned primary_cols_before =
+        window.session_pane_for_testing(kTabA)->grid_columns;
+    const unsigned primary_rows_before =
+        window.session_pane_for_testing(kTabA)->grid_rows;
+
+    // CR25-01R: deliver a real primary frame first. Skipping resize on the
+    // hidden primary must preserve this snapshot across maximize/unmaximize
+    // and across tab switch round-trips (otherwise the pane stays blank until
+    // the remote produces new output).
+    sutty::terminal::ScreenSnapshot primary_frame;
+    primary_frame.rows = primary_rows_before;
+    primary_frame.cols = primary_cols_before;
+    primary_frame.lines.resize(primary_frame.rows);
+    for (unsigned row = 0; row < primary_frame.rows; ++row) {
+        primary_frame.lines[row].cells.resize(primary_frame.cols);
+        primary_frame.lines[row].line_id = row + 1;
+    }
+    sutty::terminal::TerminalError primary_frame_err;
+    if (!window.SetScreenSnapshotForPaneForTesting(kTabA, primary_frame,
+                                                  &primary_frame_err)) {
+        puts("FAIL cr2501 primary frame inject");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+    const auto primary_frame_kept = [&]() -> bool {
+        const sutty::SessionTab* primary =
+            window.session_pane_for_testing(kTabA);
+        return primary != nullptr && primary->has_screen_snapshot &&
+               primary->text_snapshot.rows.size() == primary_rows_before &&
+               primary->text_snapshot.rows[0].cells.size() ==
+                   primary_cols_before;
+    };
+    const std::size_t w101_resizes_before = w101->resize_request_count();
+    auto toggle_max = [&]() {
+        SendMessageW(window.hwnd(), WM_COMMAND,
+                     static_cast<WPARAM>(
+                         sutty::CommandId::kSessionTogglePaneMaximize),
+                     0);
+        PumpMessages(window.hwnd());
+    };
+
+    const RECT extra_rect = window.pane_rect_for_testing(kTabA, kExtraA);
+    const int cx = (extra_rect.left + extra_rect.right) / 2;
+    const int cy = (extra_rect.top + extra_rect.bottom) / 2;
+    SendMessageW(window.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(cx, cy));
+    SendMessageW(window.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+    PumpMessages(window.hwnd());
+    SendMessageW(window.hwnd(), WM_COMMAND,
+                 static_cast<WPARAM>(
+                     sutty::CommandId::kSessionTogglePaneMaximize),
+                 0);
+    PumpMessages(window.hwnd());
+
+    const sutty::render::GridLayout max_entry =
+        window.pane_grid_for_testing(kTabA, kExtraA);
+    if (!window.pane_maximized_for_testing() ||
+        window.pane_maximized_pane_id_for_testing() != kExtraA ||
+        !max_entry.valid || max_entry.columns <= primary_cols_before) {
+        puts("FAIL cr2501 maximize setup");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+    if (window.session_pane_for_testing(kTabA)->grid_columns !=
+            primary_cols_before ||
+        window.session_pane_for_testing(kTabA)->grid_rows !=
+            primary_rows_before) {
+        puts("FAIL cr2501 hidden primary resized on maximize");
+        ok = false;
+    }
+    if (!primary_frame_kept()) {
+        puts("FAIL cr2501r primary snapshot cleared on maximize");
+        ok = false;
+    }
+
+    // Same-tag direct unmaximize cycle (CR25-01R reviewer's reproduction).
+    toggle_max();
+    if (window.pane_maximized_for_testing() ||
+        !primary_frame_kept() ||
+        w101->resize_request_count() != w101_resizes_before) {
+        puts("FAIL cr2501r primary blank after direct unmaximize");
+        ok = false;
+    }
+    toggle_max();  // maximize extra again for tab round-trip below
+
+    window.PrepareSessionTabForTesting(kTabB);
+    if (adopt(kTabB) == nullptr ||
+        window.SplitPaneForTesting(kTabB, kExtraB,
+                                   sutty::SplitDirection::kRight, false) ==
+            nullptr ||
+        adopt(kExtraB) == nullptr) {
+        puts("FAIL cr2501 tab B setup");
+        DestroyWindow(window.hwnd());
+        return false;
+    }
+    PumpMessages(window.hwnd());
+    const sutty::render::GridLayout b_primary_grid =
+        window.pane_grid_for_testing(kTabB, kTabB);
+    if (b_primary_grid.columns == max_entry.columns) {
+        puts("FAIL cr2501 tab B grid must differ from maximized grid");
+        ok = false;
+    }
+
+    if (!window.ActivateSessionTabForTesting(kTabA)) {
+        puts("FAIL cr2501 switch back failed");
+        ok = false;
+    }
+    PumpMessages(window.hwnd());
+    if (!window.pane_maximized_for_testing() ||
+        window.grid_columns() != max_entry.columns ||
+        window.grid_rows() != max_entry.rows) {
+        puts("FAIL cr2501 stale window grid after switch back");
+        ok = false;
+    }
+    if (window.session_pane_for_testing(kTabA)->grid_columns !=
+            primary_cols_before ||
+        window.session_pane_for_testing(kTabA)->grid_rows !=
+            primary_rows_before) {
+        puts("FAIL cr2501 hidden primary resized to other tab grid");
+        ok = false;
+    }
+    if (window.session_pane_for_testing(kExtraA)->grid_columns !=
+        max_entry.columns) {
+        puts("FAIL cr2501 maximized extra pane size wrong");
+        ok = false;
+    }
+    if (!primary_frame_kept()) {
+        puts("FAIL cr2501r primary snapshot cleared after tab round-trip");
+        ok = false;
+    }
+
+    toggle_max();
+    const sutty::render::GridLayout restored_primary =
+        window.pane_grid_for_testing(kTabA, kTabA);
+    if (window.pane_maximized_for_testing() ||
+        !restored_primary.valid ||
+        window.grid_columns() != restored_primary.columns ||
+        window.grid_rows() != restored_primary.rows ||
+        window.session_pane_for_testing(kTabA)->grid_columns !=
+            restored_primary.columns) {
+        puts("FAIL cr2501 unmaximize restore grid");
+        ok = false;
+    }
+    if (!primary_frame_kept() ||
+        w101->resize_request_count() != w101_resizes_before) {
+        puts("FAIL cr2501r primary blank after round-trip unmaximize");
+        ok = false;
+    }
+
+    DestroyWindow(window.hwnd());
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -939,6 +1814,18 @@ int main() {
         return 1;
     }
     if (!TestPaneConnectInvalidation()) {
+        return 1;
+    }
+    if (!TestDuplicateConnection()) {
+        return 1;
+    }
+    if (!TestPaneMaximizeAndDivider()) {
+        return 1;
+    }
+    if (!TestHiddenPaneFrameDrainAndRestore()) {
+        return 1;
+    }
+    if (!TestExtraPaneMaximizeTabSwitchGrid()) {
         return 1;
     }
     puts("pane_connect=ok");

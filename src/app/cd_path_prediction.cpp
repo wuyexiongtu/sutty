@@ -10,9 +10,332 @@ bool IsLineSpace(wchar_t value) noexcept {
     return value == L' ' || value == L'\t';
 }
 
+std::wstring QuotePosixSegment(std::wstring_view segment);
+
 bool IsControlWide(wchar_t value) noexcept {
     return value < 0x20 || value == 0x7F ||
            (value >= 0x80 && value <= 0x9F);
+}
+
+bool IsHighSurrogateWide(wchar_t value) noexcept {
+    return value >= 0xD800 && value <= 0xDBFF;
+}
+
+bool IsLowSurrogateWide(wchar_t value) noexcept {
+    return value >= 0xDC00 && value <= 0xDFFF;
+}
+
+std::size_t CodepointCountWide(std::wstring_view text) noexcept {
+    std::size_t count = 0;
+    for (std::size_t index = 0; index < text.size(); ++index) {
+        if (IsHighSurrogateWide(text[index]) && index + 1 < text.size() &&
+            IsLowSurrogateWide(text[index + 1])) {
+            ++index;
+        }
+        ++count;
+    }
+    return count;
+}
+
+std::size_t CodepointIndexForUtf16Offset(std::wstring_view text,
+                                         std::size_t offset) noexcept {
+    if (offset > text.size()) {
+        offset = text.size();
+    }
+    std::size_t count = 0;
+    std::size_t index = 0;
+    while (index < offset) {
+        if (IsHighSurrogateWide(text[index]) && index + 1 < offset &&
+            IsLowSurrogateWide(text[index + 1])) {
+            index += 2;
+        } else {
+            ++index;
+        }
+        ++count;
+    }
+    return count;
+}
+
+std::size_t Utf16OffsetForCodepointWide(std::wstring_view text,
+                                        std::size_t codepoint) noexcept {
+    std::size_t offset = 0;
+    std::size_t count = 0;
+    while (offset < text.size() && count < codepoint) {
+        if (IsHighSurrogateWide(text[offset]) && offset + 1 < text.size() &&
+            IsLowSurrogateWide(text[offset + 1])) {
+            offset += 2;
+        } else {
+            ++offset;
+        }
+        ++count;
+    }
+    return offset;
+}
+
+// Contract §5.2: path prediction only runs on simple single-command lines.
+// Expansion, globs, braces, command substitution (via $ or backticks) and
+// shell operators are rejected anywhere in the line, including inside quotes.
+bool HasUnsupportedShellSyntax(std::wstring_view line) noexcept {
+    for (const wchar_t value : line) {
+        if (value == L'\t') {
+            continue;
+        }
+        if (IsControlWide(value)) {
+            return true;
+        }
+        switch (value) {
+            case L'$':
+            case L'`':
+            case L'*':
+            case L'?':
+            case L'[':
+            case L']':
+            case L'{':
+            case L'}':
+            case L'|':
+            case L'&':
+            case L';':
+            case L'<':
+            case L'>':
+            case L'(':
+            case L')':
+            case L'!':
+            case L'#':
+                return true;
+            default:
+                break;
+        }
+    }
+    return false;
+}
+
+struct ShellToken {
+    std::size_t begin_u16 = 0;
+    std::size_t end_u16 = 0;
+    std::size_t begin_cp = 0;
+    std::size_t end_cp = 0;
+    std::wstring raw;
+    std::wstring decoded;
+    bool simple = true;
+};
+
+void AppendNextCodepoint(std::wstring_view text, std::size_t* position,
+                         std::wstring* out) {
+    const std::size_t index = *position;
+    if (index >= text.size()) {
+        return;
+    }
+    out->push_back(text[index]);
+    if (IsHighSurrogateWide(text[index]) && index + 1 < text.size() &&
+        IsLowSurrogateWide(text[index + 1])) {
+        out->push_back(text[index + 1]);
+        *position = index + 2;
+    } else {
+        *position = index + 1;
+    }
+}
+
+bool TokenizeArguments(std::wstring_view line, std::size_t start_u16,
+                       std::vector<ShellToken>* tokens) {
+    tokens->clear();
+    std::size_t pos = start_u16;
+    while (pos < line.size()) {
+        while (pos < line.size() && IsLineSpace(line[pos])) {
+            ++pos;
+        }
+        if (pos >= line.size()) {
+            break;
+        }
+        ShellToken token;
+        token.begin_u16 = pos;
+        token.begin_cp = CodepointIndexForUtf16Offset(line, pos);
+        wchar_t quote = 0;
+        while (pos < line.size()) {
+            const wchar_t value = line[pos];
+            if (quote == 0) {
+                if (IsLineSpace(value)) {
+                    break;
+                }
+                if (value == L'\'' || value == L'"') {
+                    token.simple = false;
+                    quote = value;
+                    ++pos;
+                    continue;
+                }
+                if (value == L'\\') {
+                    token.simple = false;
+                    ++pos;
+                    if (pos >= line.size()) {
+                        return false;
+                    }
+                    AppendNextCodepoint(line, &pos, &token.decoded);
+                    continue;
+                }
+                AppendNextCodepoint(line, &pos, &token.decoded);
+            } else if (quote == L'\'') {
+                if (value == L'\'') {
+                    quote = 0;
+                    ++pos;
+                } else {
+                    AppendNextCodepoint(line, &pos, &token.decoded);
+                }
+            } else {
+                if (value == L'"') {
+                    quote = 0;
+                    ++pos;
+                } else if (value == L'\\') {
+                    ++pos;
+                    if (pos >= line.size()) {
+                        return false;
+                    }
+                    // POSIX double quotes: '\' escapes only $, `, ", \ and
+                    // newline; before other characters the '\' is literal.
+                    const wchar_t next = line[pos];
+                    if (next == L'\n') {
+                        ++pos;  // Line continuation removes both chars.
+                    } else if (next == L'$' || next == L'`' || next == L'"' ||
+                               next == L'\\') {
+                        AppendNextCodepoint(line, &pos, &token.decoded);
+                    } else {
+                        token.decoded.push_back(L'\\');
+                    }
+                } else {
+                    AppendNextCodepoint(line, &pos, &token.decoded);
+                }
+            }
+        }
+        if (quote != 0) {
+            return false;
+        }
+        token.end_u16 = pos;
+        token.end_cp = CodepointIndexForUtf16Offset(line, pos);
+        token.raw = std::wstring(line.substr(
+            token.begin_u16, token.end_u16 - token.begin_u16));
+        tokens->push_back(std::move(token));
+    }
+    return true;
+}
+
+std::wstring DecodeTokenRawPrefix(std::wstring_view raw,
+                                  std::size_t raw_codepoint_limit) {
+    std::wstring out;
+    std::size_t pos = 0;
+    std::size_t count = 0;
+    wchar_t quote = 0;
+    while (pos < raw.size() && count < raw_codepoint_limit) {
+        const wchar_t value = raw[pos];
+        if (quote == 0) {
+            if (value == L'\'' || value == L'"') {
+                quote = value;
+                ++pos;
+                ++count;
+            } else if (value == L'\\') {
+                ++pos;
+                ++count;
+                if (pos >= raw.size() || count >= raw_codepoint_limit) {
+                    break;
+                }
+                AppendNextCodepoint(raw, &pos, &out);
+                ++count;
+            } else {
+                AppendNextCodepoint(raw, &pos, &out);
+                ++count;
+            }
+        } else if (quote == L'\'') {
+            if (value == L'\'') {
+                quote = 0;
+                ++pos;
+            } else {
+                AppendNextCodepoint(raw, &pos, &out);
+            }
+            ++count;
+        } else {
+            if (value == L'"') {
+                quote = 0;
+                ++pos;
+                ++count;
+            } else if (value == L'\\') {
+                ++pos;
+                ++count;
+                if (pos >= raw.size() || count >= raw_codepoint_limit) {
+                    break;
+                }
+                const wchar_t next = raw[pos];
+                if (next == L'\n') {
+                    ++pos;
+                    ++count;
+                    continue;
+                }
+                if (next == L'$' || next == L'`' || next == L'"' ||
+                    next == L'\\') {
+                    AppendNextCodepoint(raw, &pos, &out);
+                    ++count;
+                } else {
+                    // Keep literal '\' and leave `next` for next iteration.
+                    out.push_back(L'\\');
+                }
+            } else {
+                AppendNextCodepoint(raw, &pos, &out);
+                ++count;
+            }
+        }
+    }
+    return out;
+}
+
+bool ValidateDecodedPathQuery(std::wstring_view arg) {
+    if (arg.empty()) {
+        return true;
+    }
+    for (std::size_t index = 0; index < arg.size(); ++index) {
+        const wchar_t value = arg[index];
+        if (IsControlWide(value)) {
+            return false;
+        }
+        if (value == L'~') {
+            if (index != 0 || arg.size() < 2 || arg[1] != L'/') {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::wstring FormatDecodedDirectoryPrefix(std::wstring_view directory) {
+    if (directory.empty()) {
+        return {};
+    }
+    std::wstring out;
+    std::size_t pos = 0;
+    if (directory.front() == L'/') {
+        out.push_back(L'/');
+        pos = 1;
+    }
+    bool first = true;
+    while (pos < directory.size()) {
+        const std::size_t slash = directory.find(L'/', pos);
+        const std::size_t end =
+            slash == std::wstring_view::npos ? directory.size() : slash;
+        const std::wstring_view segment = directory.substr(pos, end - pos);
+        if (!segment.empty()) {
+            if (segment == L"." || segment == L".." ||
+                (first && directory.front() != L'/' && segment == L"~")) {
+                out.append(segment);
+            } else {
+                out.append(QuotePosixSegment(segment));
+            }
+            out.push_back(L'/');
+        }
+        first = false;
+        if (slash == std::wstring_view::npos) {
+            break;
+        }
+        pos = slash + 1;
+    }
+    if (out.empty() && directory.front() == L'/') {
+        out.push_back(L'/');
+    }
+    return out;
 }
 
 bool IsAsciiAlphaNumeric(wchar_t value) noexcept {
@@ -375,6 +698,39 @@ std::wstring QuotePosixSegment(std::wstring_view segment) {
     return quoted;
 }
 
+bool FormatPathTokenReplacement(const CdPathParseResult& parse,
+                                std::wstring_view entry_name,
+                                bool is_directory,
+                                std::wstring* replacement) {
+    if (replacement == nullptr) {
+        return false;
+    }
+    replacement->clear();
+    if (!parse.active || parse.root == CdPathRoot::kNone ||
+        parse.command.empty() || !IsValidDirectoryName(entry_name)) {
+        return false;
+    }
+    try {
+        const std::wstring quoted = QuotePosixSegment(entry_name);
+        std::wstring expression;
+        // Contract §5.2: only a top-level token starting with '-' needs ./
+        // (directory_part empty, candidate basename begins with '-').
+        if (parse.directory_part.empty() && entry_name.front() == L'-') {
+            expression = L"./";
+        }
+        expression.append(parse.directory_part);
+        expression.append(quoted);
+        if (is_directory) {
+            expression.push_back(L'/');
+        }
+        *replacement = std::move(expression);
+        return true;
+    } catch (...) {
+        replacement->clear();
+        return false;
+    }
+}
+
 bool ParseHistoryPathForCommand(std::wstring_view command,
                                 std::wstring_view command_name,
                                 std::wstring* path_out) {
@@ -559,6 +915,12 @@ std::vector<CdSuggestionItem> BuildPathSuggestionItemsImpl(
             if (!parse.allow_files && !entry.is_directory) {
                 continue;
             }
+            // Contract §5.2: hidden entries are listed only when the query
+            // basename itself starts with '.'.
+            if (!entry.name.empty() && entry.name.front() == L'.' &&
+                (parse.prefix.empty() || parse.prefix.front() != L'.')) {
+                continue;
+            }
             if (!IsValidDirectoryName(entry.name) ||
                 entry.name.size() < parse.prefix.size() ||
                 entry.name.compare(0, parse.prefix.size(), parse.prefix) != 0) {
@@ -589,11 +951,17 @@ std::vector<CdSuggestionItem> BuildPathSuggestionItemsImpl(
             if (items.size() >= kCdPredictionMaxItems) {
                 return;
             }
-            std::wstring fill;
-            if (!FormatPathFillCommand(parse, entry.name, entry.is_directory,
-                                       &fill)) {
+            std::wstring replacement;
+            if (!FormatPathTokenReplacement(parse, entry.name,
+                                            entry.is_directory,
+                                            &replacement)) {
                 return;
             }
+            const std::wstring prefix =
+                parse.command_prefix.empty()
+                    ? parse.command + L" "
+                    : parse.command_prefix;
+            std::wstring fill = prefix + replacement;
             std::wstring display = fill;
             if (entry.is_directory && !display.empty() &&
                 display.back() == L'/') {
@@ -605,6 +973,7 @@ std::vector<CdSuggestionItem> BuildPathSuggestionItemsImpl(
                 std::move(display),
                 std::move(fill),
                 in_history,
+                std::move(replacement),
             });
             displayed_names.insert(entry.name);
         };
@@ -637,6 +1006,7 @@ std::vector<CdSuggestionItem> BuildPathSuggestionItemsImpl(
             command,
             command,
             false,
+            {},
         });
     }
     return items;
@@ -646,126 +1016,185 @@ std::vector<CdSuggestionItem> BuildPathSuggestionItemsImpl(
 
 CdPathParseResult ParseCdPathPredictionLine(
     std::wstring_view line,
-    std::wstring_view current_directory) {
+    std::wstring_view current_directory,
+    std::size_t cursor_codepoint_index) {
     CdPathParseResult result;
     try {
         std::wstring cwd;
         if (!NormalizeCwd(current_directory, &cwd)) {
             return result;
         }
-        const PathCommandSpec* spec = nullptr;
-        std::size_t leading_begin = 0;
-        while (leading_begin < line.size() &&
-               IsLineSpace(line[leading_begin])) {
-            ++leading_begin;
-        }
-        const std::wstring_view trimmed = line.substr(leading_begin);
-        static constexpr std::wstring_view kCommandNames[] = {
-            L"cd",    L"pushd", L"ls",   L"cat",  L"less", L"more",
-            L"head",  L"tail",  L"vi",   L"vim",  L"nano", L"stat",
-            L"cp",    L"mv",    L"rm",   L"ln",   L"touch",
-            L"chmod", L"chown", L"chgrp",
-        };
-        for (const std::wstring_view candidate : kCommandNames) {
-            if (trimmed.size() > candidate.size() &&
-                trimmed.compare(0, candidate.size(), candidate) == 0 &&
-                IsLineSpace(trimmed[candidate.size()])) {
-                spec = LookupPathCommand(candidate);
-                break;
-            }
-        }
-        if (spec == nullptr) {
+        if (line.empty() || HasUnsupportedShellSyntax(line)) {
             return result;
         }
-        std::wstring_view tail;
-        if (!SplitPathCommandLine(line, spec->name, &tail)) {
+        std::size_t command_begin = 0;
+        while (command_begin < line.size() &&
+               IsLineSpace(line[command_begin])) {
+            ++command_begin;
+        }
+        if (command_begin >= line.size()) {
+            return result;
+        }
+        std::size_t command_end = command_begin;
+        while (command_end < line.size() &&
+               !IsLineSpace(line[command_end])) {
+            ++command_end;
+        }
+        // A bare command with no following whitespace is not a completion
+        // context; the user has not started arguments yet.
+        if (command_end >= line.size()) {
+            return result;
+        }
+        const PathCommandSpec* spec = LookupPathCommand(
+            line.substr(command_begin, command_end - command_begin));
+        if (spec == nullptr) {
             return result;
         }
         result.command = std::wstring(spec->name);
         result.allow_files = spec->allow_files;
 
-        std::wstring_view arg;
-        if (!spec->multi_path) {
-            if (!ValidateCdArgument(tail)) {
-                return result;
-            }
-            arg = tail;
-            result.command_prefix = result.command + L" ";
-        } else {
-            std::vector<std::wstring_view> tokens;
-            bool trailing_space = false;
-            std::size_t pos = 0;
-            while (pos < tail.size()) {
-                while (pos < tail.size() && IsLineSpace(tail[pos])) {
-                    ++pos;
-                }
-                if (pos >= tail.size()) {
-                    trailing_space = true;
-                    break;
-                }
-                const std::size_t start = pos;
-                while (pos < tail.size() && !IsLineSpace(tail[pos])) {
-                    ++pos;
-                }
-                tokens.push_back(tail.substr(start, pos - start));
-            }
-            if (!tail.empty() && !tokens.empty() && !trailing_space) {
-                arg = tokens.back();
-                tokens.pop_back();
-            }
-            if (tokens.size() < spec->leading_non_path_args) {
-                return result;
-            }
-            for (std::size_t index = 0; index < tokens.size(); ++index) {
-                const std::wstring_view token = tokens[index];
-                if (token.empty() || token.front() == L'-') {
-                    return result;
-                }
-                if (index < spec->leading_non_path_args) {
-                    for (const wchar_t value : token) {
-                        if (!IsValidPathChar(value)) {
-                            return result;
-                        }
-                    }
-                } else if (!ValidateCdArgument(token)) {
-                    return result;
-                }
-            }
-            if (!arg.empty()) {
-                if (arg.front() == L'-' || !ValidateCdArgument(arg)) {
-                    return result;
-                }
-            }
-            result.command_prefix = result.command + L" ";
-            for (const std::wstring_view token : tokens) {
-                result.command_prefix.append(token);
-                result.command_prefix.push_back(L' ');
-            }
+        std::vector<ShellToken> tokens;
+        if (!TokenizeArguments(line, command_end, &tokens)) {
+            return result;
+        }
+        const std::size_t total_codepoints = CodepointCountWide(line);
+        std::size_t cursor = cursor_codepoint_index;
+        if (cursor == static_cast<std::size_t>(-1) ||
+            cursor > total_codepoints) {
+            cursor = total_codepoints;
         }
 
-        if (arg.empty()) {
+        std::size_t current_index = tokens.size();
+        for (std::size_t index = 0; index < tokens.size(); ++index) {
+            if (tokens[index].begin_cp <= cursor &&
+                cursor <= tokens[index].end_cp) {
+                current_index = index;
+                break;
+            }
+        }
+        ShellToken synthetic_token;
+        const ShellToken* current = nullptr;
+        if (current_index < tokens.size()) {
+            current = &tokens[current_index];
+        } else {
+            const std::size_t cursor_u16 =
+                Utf16OffsetForCodepointWide(line, cursor);
+            bool trailing_whitespace = cursor_u16 > command_end;
+            if (trailing_whitespace) {
+                for (std::size_t pos = cursor_u16; pos < line.size(); ++pos) {
+                    if (!IsLineSpace(line[pos])) {
+                        trailing_whitespace = false;
+                        break;
+                    }
+                }
+            }
+            if (!trailing_whitespace) {
+                return result;
+            }
+            synthetic_token.begin_u16 = cursor_u16;
+            synthetic_token.end_u16 = cursor_u16;
+            synthetic_token.begin_cp = cursor;
+            synthetic_token.end_cp = cursor;
+            synthetic_token.simple = true;
+            current_index = tokens.size();
+            current = &synthetic_token;
+        }
+
+        // Options never produce path candidates; later normal arguments still
+        // can. Option detection uses the decoded token so quoted "-x" is also
+        // treated conservatively as an option.
+        if (!current->decoded.empty() && current->decoded.front() == L'-') {
+            return result;
+        }
+
+        std::size_t leading_non_path_remaining =
+            spec->leading_non_path_args;
+        std::size_t prior_path_arguments = 0;
+        for (std::size_t index = 0; index < current_index; ++index) {
+            const ShellToken& token = tokens[index];
+            if (!token.decoded.empty() && token.decoded.front() == L'-') {
+                continue;
+            }
+            if (leading_non_path_remaining > 0) {
+                if (token.decoded.empty() ||
+                    !ValidateDecodedPathQuery(token.decoded)) {
+                    return result;
+                }
+                --leading_non_path_remaining;
+                continue;
+            }
+            if (token.decoded.empty() ||
+                !ValidateDecodedPathQuery(token.decoded)) {
+                return result;
+            }
+            ++prior_path_arguments;
+        }
+        // The current token is still the chmod/chown/chgrp mode/owner.
+        if (leading_non_path_remaining > 0) {
+            return result;
+        }
+        // Keep the existing single-path limit for cd/pushd/read-only tools.
+        if (!spec->multi_path && prior_path_arguments > 0) {
+            return result;
+        }
+
+        std::wstring decoded_prefix;
+        if (current_index < tokens.size()) {
+            std::size_t raw_codepoint_limit =
+                cursor >= current->begin_cp ? cursor - current->begin_cp : 0;
+            const std::size_t raw_codepoints =
+                CodepointCountWide(current->raw);
+            if (raw_codepoint_limit > raw_codepoints) {
+                raw_codepoint_limit = raw_codepoints;
+            }
+            decoded_prefix =
+                DecodeTokenRawPrefix(current->raw, raw_codepoint_limit);
+        }
+        if (!ValidateDecodedPathQuery(decoded_prefix)) {
+            return result;
+        }
+
+        result.token_begin = current->begin_cp;
+        result.token_end = current->end_cp;
+        result.replacement_query = decoded_prefix;
+        result.command_prefix = std::wstring(
+            line.substr(0, current->begin_u16));
+
+        if (decoded_prefix.empty()) {
             result.active = true;
             result.root = CdPathRoot::kCwd;
             result.query_directory = cwd;
             return result;
         }
 
-        const std::size_t slash = arg.rfind(L'/');
-        if (slash != std::wstring_view::npos) {
-            result.directory_part = std::wstring(arg.substr(0, slash + 1));
-            result.prefix = std::wstring(arg.substr(slash + 1));
-        } else {
-            result.prefix = std::wstring(arg);
+        const std::size_t slash = decoded_prefix.rfind(L'/');
+        const std::wstring_view directory_dec =
+            slash == std::wstring::npos
+                ? std::wstring_view{}
+                : std::wstring_view(decoded_prefix).substr(0, slash + 1);
+        result.prefix = slash == std::wstring::npos
+                            ? decoded_prefix
+                            : decoded_prefix.substr(slash + 1);
+
+        const std::size_t cursor_u16 =
+            Utf16OffsetForCodepointWide(line, cursor);
+        if (current->simple && cursor_u16 >= current->begin_u16 &&
+            cursor_u16 <= current->end_u16) {
+            // Preserve repeated slashes, "./", "../" and "~/" exactly as typed.
+            const std::wstring_view raw_prefix = line.substr(
+                current->begin_u16, cursor_u16 - current->begin_u16);
+            const std::size_t raw_slash = raw_prefix.rfind(L'/');
+            if (raw_slash != std::wstring_view::npos) {
+                result.directory_part = std::wstring(
+                    raw_prefix.substr(0, raw_slash + 1));
+            }
+        } else if (!directory_dec.empty()) {
+            result.directory_part =
+                FormatDecodedDirectoryPrefix(directory_dec);
         }
 
-        if (arg.front() == L'/') {
-            std::wstring directory = result.directory_part;
-            if (directory.size() > 1 && directory.back() == L'/') {
-                directory.pop_back();
-            }
-            if (directory.empty()) {
-                directory = L"/";
-            }
+        if (decoded_prefix.front() == L'/') {
+            std::wstring directory(directory_dec);
             if (!NormalizeAbsolutePath(directory, &result.query_directory)) {
                 return CdPathParseResult{};
             }
@@ -774,10 +1203,11 @@ CdPathParseResult ParseCdPathPredictionLine(
             return result;
         }
 
-        if (arg.size() >= 2 && arg[0] == L'~' && arg[1] == L'/') {
-            std::wstring relative = result.directory_part.substr(2);
-            if (!relative.empty() && relative.back() == L'/') {
-                relative.pop_back();
+        if (decoded_prefix.size() >= 2 && decoded_prefix[0] == L'~' &&
+            decoded_prefix[1] == L'/') {
+            std::wstring relative;
+            if (directory_dec.size() >= 2) {
+                relative = std::wstring(directory_dec.substr(2));
             }
             result.active = true;
             result.root = CdPathRoot::kHome;
@@ -785,15 +1215,14 @@ CdPathParseResult ParseCdPathPredictionLine(
             return result;
         }
 
-        std::wstring directory = result.directory_part;
-        if (!directory.empty() && directory.back() == L'/') {
-            directory.pop_back();
-        }
-        if (directory.empty()) {
+        if (!directory_dec.empty()) {
+            if (!NormalizeAbsolutePath(cwd + L"/" +
+                                           std::wstring(directory_dec),
+                                       &result.query_directory)) {
+                return CdPathParseResult{};
+            }
+        } else {
             result.query_directory = cwd;
-        } else if (!NormalizeAbsolutePath(cwd + L"/" + directory,
-                                          &result.query_directory)) {
-            return CdPathParseResult{};
         }
         result.active = true;
         result.root = CdPathRoot::kCwd;
@@ -946,26 +1375,17 @@ bool FormatPathFillCommand(const CdPathParseResult& parse,
         return false;
     }
     fill_command->clear();
-    if (!parse.active || parse.root == CdPathRoot::kNone ||
-        !IsValidDirectoryName(entry_name) || parse.command.empty()) {
-        return false;
-    }
     try {
-        const std::wstring quoted = QuotePosixSegment(entry_name);
-        std::wstring expression;
-        if (parse.directory_part.empty() && entry_name.front() == L'-') {
-            expression = L"./";
-        }
-        expression.append(parse.directory_part);
-        expression.append(quoted);
-        if (is_directory) {
-            expression.push_back(L'/');
+        std::wstring replacement;
+        if (!FormatPathTokenReplacement(parse, entry_name, is_directory,
+                                        &replacement)) {
+            return false;
         }
         const std::wstring prefix =
             parse.command_prefix.empty()
                 ? parse.command + L" "
                 : parse.command_prefix;
-        *fill_command = prefix + expression;
+        *fill_command = prefix + replacement;
         return true;
     } catch (...) {
         fill_command->clear();

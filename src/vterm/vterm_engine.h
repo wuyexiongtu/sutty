@@ -55,6 +55,9 @@ public:
     // its state but exposes no public getter in 0.3.3; this adapter reads the
     // pinned implementation's state directly.
     bool bracketed_paste() const noexcept;
+    // DEC private mode 1007 ("alternate scroll"). Parsed by this adapter from
+    // the raw stream because libvterm 0.3.3 does not expose this mode.
+    bool alternate_scroll() const noexcept { return alternate_scroll_; }
     // Last OSC 7 (file://host/path) working directory reported by the shell.
     // Empty until the shell emits it; the bytes are UTF-8.
     std::string current_directory_utf8() const { return current_directory_utf8_; }
@@ -87,6 +90,9 @@ private:
     static int OnScrollbackClear(void* user);
     static int OnOsc(int command, VTermStringFragment frag, void* user);
     void FinishOsc7();
+    void ScanAlternateScrollModes(std::string_view bytes) noexcept;
+    void FinishCsiMode(unsigned char final_byte) noexcept;
+    void ResetAlternateScrollState() noexcept;
 
     void MarkRows(int first_row, int end_row);
     void MarkAll();
@@ -110,6 +116,23 @@ private:
     char osc7_buffer_[2048]{};
     std::size_t osc7_length_ = 0;
     bool osc7_overflow_ = false;
+
+    enum class ModeParseState : std::uint8_t {
+        kGround,
+        kEscape,
+        kCsi,
+        kOsc,
+        kOscEscape,
+        kString,
+        kStringEscape,
+    };
+    ModeParseState mode_parse_state_ = ModeParseState::kGround;
+    char csi_params_[64]{};
+    std::size_t csi_params_length_ = 0;
+    bool csi_private_ = false;
+    bool csi_invalid_ = false;
+    bool csi_first_ = true;
+    bool alternate_scroll_ = false;
 };
 
 }  // namespace sutty::terminal

@@ -1,4 +1,4 @@
-// prove WM_PAINT contains text/cursor allocation failures, always
+// SUT-28: prove WM_PAINT contains text/cursor allocation failures, always
 // closes the D2D frame, and repaints the body on the next frame.
 #include "app_window.h"
 #include "test_text_fixture.h"
@@ -162,13 +162,11 @@ int main() {
     const HWND hwnd = window.hwnd();
     RECT window_rect{0, 0, 960, 640};
     AdjustWindowRectEx(&window_rect, WS_OVERLAPPEDWINDOW, TRUE, 0);
-    // Keep the whole client area on-screen; a smaller hosted desktop clips
-    // the right/bottom edges and leaves them unpainted in captures.
     SetWindowPos(
         hwnd,
         nullptr,
-        0,
-        0,
+        100,
+        100,
         window_rect.right - window_rect.left,
         window_rect.bottom - window_rect.top,
         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -285,7 +283,7 @@ int main() {
     const std::wstring status_after_recovery = window.status_text_for_testing();
     const bool status_ready = status_after_recovery.empty();
 
-    // search-strip construction failure must degrade to a literal label
+    // R-05: search-strip construction failure must degrade to a literal label
     // without unwinding, and the next paint must rebuild the real label.
     window.OpenSearchForTesting(L"needle");
     const RECT search_bar = window.layout().search_bar;
@@ -309,7 +307,7 @@ int main() {
     ReleaseCapture(search_recovered);
     const bool search_visible = window.search_visible_for_testing();
 
-    // BuildStartFailureText allocation failure must skip the modal but
+    // R-05: BuildStartFailureText allocation failure must skip the modal but
     // keep the window and the one-shot prompt state intact.
     sutty::session::SessionStatus start_failure;
     start_failure.end_reason = sutty::session::SessionEndReason::kStartFailed;

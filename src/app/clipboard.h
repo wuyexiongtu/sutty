@@ -8,7 +8,7 @@
 
 namespace sutty {
 
-// distinguish an oversized clipboard payload from an unavailable
+// P2-1/SUT-33: distinguish an oversized clipboard payload from an unavailable
 // one so AppWindow can report the correct bounded status.
 enum class ClipboardReadResult {
     kOk,
@@ -16,7 +16,7 @@ enum class ClipboardReadResult {
     kUnavailable,
 };
 
-// UI-thread clipboard boundary. adds the Win32 adapter
+// P1-07b-4: UI-thread clipboard boundary. P1-07c-1 adds the Win32 adapter
 // behind this interface; AppWindow still receives it by injection and never
 // lets the worker touch the clipboard.
 class Clipboard {

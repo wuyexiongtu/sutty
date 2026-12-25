@@ -1,4 +1,4 @@
-// Real Ubuntu SSH + tmux acceptance for tmux compatibility mode.
+// RC-05-5 real Ubuntu SSH + tmux acceptance for tmux compatibility mode.
 // Required environment: SUTTY_TEST_SSH_HOST, SUTTY_TEST_SSH_PORT,
 // SUTTY_TEST_SSH_USER, SUTTY_TEST_SSH_KEY. Optional:
 // SUTTY_TEST_EXPECT_SHELL=bash|zsh|fish (default bash), fixture root defaults
@@ -552,7 +552,7 @@ bool RunAcceptance() {
             }
         }
         if (ok) {
-            SendKeyDown(hwnd, VK_TAB);
+            SendKeyDown(hwnd, VK_RIGHT);
             const bool filled = WaitFor(
                 hwnd,
                 [&]() {
@@ -566,7 +566,7 @@ bool RunAcceptance() {
             if (!filled) {
                 const SessionTab* pane = Pane(window, pane_id);
                 std::printf(
-                    "FAIL tmux cd tab fill line=[%s] popup=%d selected=%zu "
+                    "FAIL tmux cd right fill line=[%s] popup=%d selected=%zu "
                     "matches=%zu first=[%s]\n",
                     pane != nullptr
                         ? Utf8(pane->command_history.current_line()).c_str()

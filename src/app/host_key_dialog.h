@@ -9,7 +9,7 @@
 
 namespace sutty {
 
-// native, process-scoped host-key confirmation. The prompt is
+// P2-03a-2b: native, process-scoped host-key confirmation. The prompt is
 // display-only; it never reads or writes known_hosts, the registry or the
 // filesystem. The default button is Cancel.
 enum class HostKeyDialogResult : std::uint8_t {

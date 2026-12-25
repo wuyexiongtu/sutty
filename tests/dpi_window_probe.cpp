@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
     MINMAXINFO minmax{};
     SendMessageW(hwnd, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&minmax));
 
-    std::printf("DPI window probe\n");
+    std::printf("P1-02d DPI window probe\n");
     std::printf("requested_dpi=%dx%d\n", requested_dpi, requested_dpi);
     std::printf("menu_top_count=%d\n", menu_count);
     std::printf("min_track=%dx%d\n", minmax.ptMinTrackSize.x, minmax.ptMinTrackSize.y);
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
         after_height >= live_metrics.minimum_client_height;
     std::printf("client_positive=%d\n", client_positive ? 1 : 0);
     std::printf("client_at_least_live_min=%d\n", client_at_least_min ? 1 : 0);
-    // an unchanged DPI must produce no layout; a real DPI change may
+    // SUT-26: an unchanged DPI must produce no layout; a real DPI change may
     // produce exactly one (WM_SIZE from SetWindowPos), never two.
     const bool dpi_changed = requested_dpi != live_dpi.dpi_x || requested_dpi != live_dpi.dpi_y;
     const bool layout_deduped = dpi_changed ? layout_delta == 1 : layout_delta == 0;
