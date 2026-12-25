@@ -4342,10 +4342,15 @@ SessionTab* AppWindow::PaneAtClientPoint(int x, int y) noexcept {
     return nullptr;
 }
 
-bool AppWindow::pane_maximized_for_testing() const noexcept {
+bool AppWindow::ActivePaneIsMaximized() const noexcept {
     const TabPaneSet* set =
         active_tab_ == nullptr ? nullptr : FindTabPaneSet(active_tab_->id);
     return set != nullptr && set->maximized_pane_id != 0;
+}
+
+#ifdef SUTTY_D2D_TEST_HOOKS
+bool AppWindow::pane_maximized_for_testing() const noexcept {
+    return ActivePaneIsMaximized();
 }
 
 std::uint32_t AppWindow::pane_maximized_pane_id_for_testing() const noexcept {
@@ -4353,6 +4358,7 @@ std::uint32_t AppWindow::pane_maximized_pane_id_for_testing() const noexcept {
         active_tab_ == nullptr ? nullptr : FindTabPaneSet(active_tab_->id);
     return set == nullptr ? 0 : set->maximized_pane_id;
 }
+#endif
 
 bool AppWindow::CanTogglePaneMaximize() const noexcept {
     if (hwnd_ == nullptr || modal_depth_ > 0 || window_close_pending_) {
@@ -14368,7 +14374,7 @@ HMENU AppWindow::BuildMenu() {
                 flags |= MF_CHECKED;
             }
             if (command.id == CommandId::kSessionTogglePaneMaximize &&
-                pane_maximized_for_testing()) {
+                ActivePaneIsMaximized()) {
                 flags |= MF_CHECKED;
             }
             const std::wstring menu_text = CommandMenuText(command);
@@ -14436,7 +14442,7 @@ void AppWindow::UpdateMenuState(HMENU menu) {
                 CheckMenuItem(menu, static_cast<UINT>(command.id),
                               static_cast<UINT>(
                                   MF_BYCOMMAND |
-                                  (pane_maximized_for_testing()
+                                  (ActivePaneIsMaximized()
                                        ? MF_CHECKED
                                        : MF_UNCHECKED)));
             }

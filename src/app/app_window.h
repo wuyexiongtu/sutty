@@ -1428,6 +1428,7 @@ private:
     bool DuplicateFocusedConnectionNewTab() noexcept;
     bool DuplicateFocusedConnectionSplit(SplitDirection direction) noexcept;
     // RC-06-6b: pane maximize/restore and divider drag.
+    bool ActivePaneIsMaximized() const noexcept;
     bool CanTogglePaneMaximize() const noexcept;
     bool TogglePaneMaximize() noexcept;
     void ApplyPaneLayoutAfterMaximizeChange() noexcept;
